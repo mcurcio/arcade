@@ -1,0 +1,35 @@
+#!/usr/bin/make -f
+# The generic package of one RetroPie-Setup module (docs/emulators.md#what-a-package-holds).
+# package.py copies this folder into a build tree beside stage/, which capture.py wrote:
+#   stage/root/       the module's dpkg-owned files, at their paths
+#   stage/fragment/   its configuration fragment, put in place by arcade-retropie-config
+#   stage/sources.txt the commits of the git checkouts the module installed
+
+PKG := $(shell dh_listpackages)
+FRAGMENT := debian/$(PKG)/usr/share/arcade-retropie/fragments/$(PKG)
+
+%:
+	dh $@
+
+override_dh_auto_configure override_dh_auto_build override_dh_auto_test override_dh_auto_clean:
+
+override_dh_auto_install:
+	mkdir -p debian/$(PKG) $(FRAGMENT) debian/$(PKG)/usr/share/doc/$(PKG)
+	cp -a stage/root/. debian/$(PKG)/
+	cp -a stage/fragment/. $(FRAGMENT)/
+	cp stage/sources.txt debian/$(PKG)/usr/share/doc/$(PKG)/sources.txt
+
+# Stripped, without -dbgsym packages: the release's artifacts hold only .deb files
+# (docs/architecture.md#releases).
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+# dwz rewrites debug info that dh_strip removes anyway, and fails on some cores' objects.
+override_dh_dwz:
+
+# Nothing here is a public shared library: cores are dlopen()ed by RetroArch by path.
+override_dh_makeshlibs:
+
+# The fragment's seeds keep their modes in manifest.json; only the installed tree's modes matter.
+override_dh_fixperms:
+	dh_fixperms --exclude=usr/share/arcade-retropie

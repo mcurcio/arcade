@@ -1,0 +1,237 @@
+# Emulators
+
+The emulators part builds L1's frontend packages and L2's cores ([architecture](architecture.md#the-layers))
+from RetroPie-Setup's own module scripts, pinned at a full commit, for a Raspberry Pi 5 running
+Raspberry Pi OS (trixie, arm64). Everything lives in `emulators/`; CI runs it in
+[`.github/workflows/emulators.yml`](../.github/workflows/emulators.yml).
+
+**Status.** The scripts, the packaging and the configuration tool are written and unit-tested; the
+whole chain (RetroPie-Setup's scripts, capture, debhelper, dpkg-shlibdeps) has run on amd64 for
+`arcade-retropie-common`, `arcade-runcommand` and `arcade-lr-fceumm` as a smoke test, and those
+three installed with apt in a fresh container: the trigger seeded the configuration, removal and
+reinstall behaved as [below](#configuration-on-the-cabinet) says. No arm64 build
+and no package on a cabinet has been proven yet: that is the first run of `emulators.yml`, and then
+hardware ([decision 0001](decisions/0001-arcade-architecture.md#premises-still-to-prove-on-hardware)).
+
+## The packages
+
+| Package | RetroPie-Setup module | Installs | Depends on (besides dpkg-shlibdeps' libraries) |
+|---|---|---|---|
+| `arcade-retropie-common` | (its shared layout) | `/opt/retropie/lib`, the shared folders, `arcade-retropie-config` | `python3` |
+| `arcade-runcommand` | `runcommand` (and `kmsxx`, which its install builds) | `/opt/retropie/supplementary/runcommand`, `.../kmsxx` | `arcade-retropie-common`, `dialog`, `fbi`, `fbset` |
+| `arcade-retroarch` | `retroarch` | `/opt/retropie/emulators/retroarch`, shaders, assets, core info, the input udev rule | `arcade-retropie-common` |
+| `arcade-emulationstation` | `emulationstation` | `/opt/retropie/supplementary/emulationstation`, `/usr/bin/emulationstation`, the default theme | `arcade-retropie-common`, `arcade-runcommand`, `xmlstarlet` |
+| `arcade-lr-<core>` | `lr-<core>` | `/opt/retropie/libretrocores/lr-<core>` | `arcade-retropie-common`, `arcade-retroarch`, `arcade-runcommand` |
+
+The cores are the ones in the [README](../README.md#systems): `fbneo`, `mame2003-plus`, `fceumm`,
+`snes9x`, `genesis-plus-gx`, `gambatte`, `mgba`, `pcsx-rearmed`, `beetle-pce-fast`, `stella2014`
+(RetroPie-Setup's `main` Stella core; its `lr-stella` is experimental) and the optional
+`mupen64plus-next`. Package names are the RetroPie module ids with `arcade-` in front, so a core's
+package is `arcade-lr-<core id>` as the profile names it ([profile](profile.md#release-tags-and-package-versions)).
+`emulators/tests/test_pins.py` holds this list to what the release needs.
+
+## What is pinned
+
+[`emulators/modules.json`](../emulators/modules.json) is the only place a pin lives:
+
+- `retropie_setup.commit`: RetroPie-Setup, at a full commit, with its `__version` and commit date.
+- `platform`: `rpi5`, RetroPie-Setup's `__platform` for every build.
+- per module, `pins.<module id>`: the upstream repository, branch and full commit its scriptmodule
+  builds from. build-module.sh writes each commit into the module's `rp_module_repo` line
+  (RetroPie-Setup's own pinning field) and refuses to build if RetroPie-Setup has moved the module to
+  another repository. runcommand pins `kmsxx` too, which its install builds.
+- per module, `version`, `revision` and `inputs` ([below](#versions-and-the-inputs-lock)), and
+  `depends`, `owned` and `optional`.
+
+What is not pinned: a few things RetroPie-Setup's configure steps fetch from a branch head with no
+commit of its own: retroarch's shaders (`RetroPie/common-shaders`, branch `rpi`), core info files
+(`libretro/libretro-core-info`), joypad autoconfigs (`libretro/retroarch-joypad-autoconfig`) and
+minimal assets (a tarball from `files.retropie.org.uk`), and EmulationStation's default theme
+(`RetroPie/es-theme-carbon-2021`). Their commits at build time are recorded in each package's
+`/usr/share/doc/<package>/sources.txt`, and the cache keeps them fixed until the module rebuilds.
+The build container's Debian and Raspberry Pi OS packages are not pinned either: the container is
+`debian:trixie` upgraded to the archive of the day.
+
+## Versions and the inputs lock
+
+An emulator package's version is `<upstream>+arcade<N>`:
+
+- `<upstream>` is `<base>+git<YYYYMMDD>.<short commit>` of the module's pinned commit, where `<base>`
+  is the nearest release tag (`git describe`), or the module's `base` field where tags do not say
+  (retroarch's `1.19.0` from its `retropie-v1.19.0` branch, EmulationStation's `2.11.2`), or `0`.
+  runcommand and `arcade-retropie-common` are RetroPie-Setup's own files: their upstream is
+  RetroPie-Setup's `__version` and pin.
+- `N` is `revision`, 1 for a new upstream version, raised whenever anything else the package is
+  built from changes.
+
+A version must never name two different builds, or apt would treat a rebuilt package as already
+installed. So each module records `inputs`: a hash of the RetroPie-Setup pin, the platform, its own
+`modules.json` entry (without `revision`) and every recipe file (`emulators/build`,
+`emulators/debian` and `emulators/tools` for a module; `emulators/build`, `emulators/common` and
+`emulators/tools` for `arcade-retropie-common`; tests excluded). `pins.py check`, run by the unit
+tests and by `emulators.yml` before anything builds, fails when a recorded hash is stale. The same
+hash, with the version, is the module's cache key, so an unchanged module is restored from the
+cache, never rebuilt under its old version.
+
+## How to bump
+
+```bash
+python3 emulators/tools/pins.py update                 # every module to its branch head; new versions
+python3 emulators/tools/pins.py update lr-fbneo        # one module
+python3 emulators/tools/pins.py retropie <commit>      # move RetroPie-Setup; every package's revision rises
+python3 emulators/tools/pins.py bump lr-fbneo          # after changing how one module is built
+python3 emulators/tools/pins.py bump --all             # after changing emulators/build, debian or tools
+python3 emulators/tools/pins.py check                  # what CI checks
+```
+
+`update` and `retropie` need git and the network (treeless clones, a few seconds each). Commit
+`modules.json` with the change that needed it, as `build(deps): ...` for a pin. Before moving
+RetroPie-Setup, read its log for the modules here: a changed scriptmodule can change what a package
+holds, which the [install test](#the-install-test) checks only in part.
+
+## How a module is built
+
+`emulators.yml` runs one job per module on `ubuntu-24.04-arm` (`fail-fast: false`):
+
+1. `pins.py check`, and the build matrix from `modules.json`.
+2. Restore `out/` from the cache under the module's key (`emulators-v1-<module>-<RetroPie-Setup
+   commit>-<version>-<inputs>`); on a hit, skip to 5.
+3. In a `debian:trixie` container, [`container.sh`](#the-build-container), then
+   `build-module.sh <module> out`:
+   - fetch RetroPie-Setup at its pin and write the module pins into its scriptmodules;
+   - run `retropie_packages.sh <module> depends`, `sources`, `build` as root for the user `arcade`,
+     with `__platform=rpi5 __has_kms=1 __has_binaries=0` (a container on a runner is no Pi:
+     without these RetroPie-Setup would pick the legacy videocore graphics stack, and it publishes no
+     trixie binaries);
+   - snapshot the filesystem, run `install` and `configure`, snapshot again, and let
+     [`capture.py`](../emulators/tools/capture.py) sort the difference ([below](#what-a-package-holds));
+   - [`package.py`](../emulators/tools/package.py) copies the generic template
+     [`emulators/debian/`](../emulators/debian) beside the stage, fills it in and runs
+     `dpkg-buildpackage -b`; debhelper strips the binaries (no `-dbgsym` packages) and
+     `dh_shlibdeps` computes the library dependencies against Raspberry Pi OS's packages.
+4. Check the `.deb`'s name and version, and save `out/` to the cache.
+5. Upload `debs-emulators-<module>`.
+
+Then the [install test](#the-install-test), and one artifact `debs-emulators` holding every
+`.deb` (the per-module artifacts are merged and deleted).
+
+Locally, without an arm64 machine: `emulators/build/build-module.sh --dry-run <module> out` prints
+the actions; inside a `debian:trixie` container (`container.sh`, then `build-module.sh`) the whole
+chain runs on amd64 too, as the status above says, if `__cpu_flags=" "` replaces the Pi 5's
+`-mcpu=cortex-a76` and a stand-in `gldriver-test` package is installed (Raspberry Pi publishes it for
+arm64 only, and RetroPie-Setup wants it on an `rpi5`). Such packages are a test of the scripts, not
+something to install.
+
+## The build container
+
+[`emulators/build/container.sh`](../emulators/build/container.sh) turns `debian:trixie` into
+Raspberry Pi OS's userland: it adds `archive.raspberrypi.com`'s trixie repository, trusted through
+the key committed beside it, upgrades, installs the build tools and creates the user `arcade`. The
+committed key is the one in `raspberrypi-archive-keyring` 2025.1+rpt1; the older
+`raspberrypi.gpg.key` download is the same key bound with SHA-1 signatures, which trixie's apt has
+rejected since 2026-02-01.
+
+### SDL2
+
+On a Raspberry Pi, RetroPie-Setup builds its own SDL2 packages and installs them in place of the
+distribution's. Here `own_sdl2 = "0"` makes it use Raspberry Pi OS's SDL2, so `dh_shlibdeps` names
+a package the cabinet's apt can install from the same archive. Unproven on hardware: if
+EmulationStation or RetroArch misbehave under KMS/DRM with the distribution's SDL2, packaging
+RetroPie-Setup's SDL2 build (its `sdl2` module) is the fallback.
+
+## What a package holds
+
+capture.py sorts every path the module's install and configure created or changed:
+
+| Change | Becomes |
+|---|---|
+| The module's tree (`/opt/retropie/<type>/<module>`, and any other install tree it created, such as `kmsxx`), anything outside `/opt/retropie/configs` and `/home` (`/usr/bin/emulationstation`, `/etc/emulationstation/themes`, `/etc/udev/rules.d/99-input.rules`), and the `owned` prefixes in `modules.json` (retroarch's shaders, assets and core info) | dpkg-owned files at their paths |
+| Other files, folders and symlinks under `/opt/retropie/configs` and `/home/arcade` (a system's `retroarch.cfg`, ROM folders, `~/.emulationstation`) | seeds |
+| Keys set in a system's `emulators.cfg`, `configs/all/retroarch-core-options.cfg` or `configs/all/autoconf.cfg` | ini keys |
+| `<system>` entries added to `/etc/emulationstation/es_systems.cfg` | systems |
+
+Seeds, ini keys and systems are the package's fragment, in
+`/usr/share/arcade-retropie/fragments/<package>/` (`manifest.json` and `seeds/`). Git checkouts in
+the captured trees are recorded in `sources.txt` and not packaged. `notes.txt` in the build log lists
+anything capture skipped or that changed a path which existed before.
+
+## Configuration on the cabinet
+
+RetroPie-Setup's configuration is shared between modules and belongs to the frontend user, so
+dpkg cannot own it: two cores seed the same `configs/nes/retroarch.cfg`, every core adds lines to
+its systems' `emulators.cfg`, and the frontend, the owner and arcade-agent change these files
+afterwards. Instead `arcade-retropie-common` declares a dpkg trigger on
+`/usr/share/arcade-retropie/fragments`, so whenever a package adds or removes a fragment, its
+postinst runs [`arcade-retropie-config apply`](../emulators/common/arcade_retropie_config.py), which
+makes the system match the fragments installed now:
+
+- **Seeds** are created when missing and owned by `arcade`. A seed is upgraded with its package
+  only while the file is still exactly what was seeded, and removed with its package only then:
+  a changed file is never overwritten or removed. A file that was there before is left alone.
+- **ini keys**: a package's own keys (its emulator lines) follow it; defaults (`default` emulator,
+  core options, autoconf flags) are set only where the file has no value. A system's `default` that
+  names a removed emulator is dropped, as RetroPie-Setup's `delEmulator` does; an `emulators.cfg`
+  with no emulators left is removed.
+- **es_systems.cfg** is rewritten from the installed packages' systems, sorted by name. It is
+  generated, not state: EmulationStation's own state (gamelists, favourites, settings) is under
+  `configs/all/emulationstation`, which is only ever seeded.
+- Seeds under `~/RetroPie/roms`, `BIOS`, `saves` and `media` are skipped while that folder is a
+  mount point: those are the profile's NFS shares ([profile](profile.md#paths-on-the-cabinet)),
+  and dpkg never writes into them. MAME 2003-Plus's `hiscore.dat` and `cheat.dat`, which
+  RetroPie-Setup copies into `BIOS/mame2003-plus`, stay in the core's tree under `metadata/` for the
+  owner to copy to the share.
+
+What it wrote is recorded in `/var/lib/arcade-retropie/state.json` (removed on purge). The tool is
+idempotent and logs one JSON line of changed paths.
+
+Which system's default emulator to use when RetroPie-Setup sets none (it sets none for `arcade`:
+both FinalBurn Neo and MAME 2003-Plus add themselves with default 0) is not these packages' choice;
+without one, runcommand asks on first launch.
+
+### The frontend user
+
+The packages are built for the user `arcade` with home `/home/arcade`: RetroPie-Setup writes the
+user's home into paths (`es_systems.cfg`'s ROM folders, RetroArch's `system_directory`) at configure
+time. The base image creates the user; the configuration tool leaves a seed root's if the user is
+missing, and says so.
+
+### arcade-retropie-common
+
+Its own fragment carries the folders RetroPie-Setup's `setupDirectories` makes before any action
+(`~/RetroPie/roms`, `~/RetroPie/BIOS`, `/opt/retropie/configs/all`, ...), captured the same way
+around an action that changes nothing else, and its tree carries `/opt/retropie/lib` (the shell
+libraries runcommand sources). It is arch `all`.
+
+## The install test
+
+After the builds, [`install-test.sh`](../emulators/build/install-test.sh) installs every built
+package with apt in a fresh Raspberry Pi OS container, as a cabinet would, and checks: every
+required package installed (apt resolved each `Depends`), every ELF file under `/opt/retropie` finds
+its libraries, `retroarch --version` runs, each core is in an `emulators.cfg`, `es_systems.cfg` lists
+the nine required systems with ROM folders under `/home/arcade/RetroPie/roms`, the configuration is
+`arcade`'s, a second `apply` changes nothing, removing `arcade-lr-fceumm` removes its emulator line
+but not a changed file, and reinstalling restores it. It cannot show a frontend on a screen or a
+game running: that is hardware's.
+
+## Modules known to fail
+
+None is known to fail yet: no arm64 build has run. What to expect:
+
+- `lr-mupen64plus-next` is `optional`: its job may fail without failing the run, and the release
+  then has no n64 core. RetroPie-Setup builds it with `platform=rpi5-mesa FORCE_GLES3=1` for the Pi 5,
+  a combination the upstream Makefile has carried for a short time only.
+- RetroPie-Setup has no official Pi 5 image, and its trixie support is recent. If a required module
+  fails, record it here with the reason, and fix it in `emulators/` or move the module's pin (never by
+  marking a required core optional without the owner's agreement).
+
+## Checks
+
+```bash
+python3 -I -m unittest discover -s emulators/tests -v   # capture, the configuration tool, pins (CI: checks.yml)
+python3 -I emulators/tools/pins.py check                # the inputs lock
+shellcheck --external-sources emulators/build/*.sh      # CI: checks.yml's shell job
+actionlint                                              # emulators.yml (CI: checks.yml)
+emulators/build/build-module.sh --dry-run lr-fceumm out # the actions a build would run
+```
+
+Builds and the install test run only in `emulators.yml`.

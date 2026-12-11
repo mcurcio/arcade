@@ -1,0 +1,22 @@
+#!/usr/bin/make -f
+# arcade-retropie-common (docs/emulators.md#arcade-retropie-common): RetroPie-Setup's shared
+# folders and shell libraries, captured like a module's (stage/), plus arcade-retropie-config and
+# the dpkg trigger that runs it whenever an emulator package adds or removes a fragment.
+
+PKG := $(shell dh_listpackages)
+FRAGMENT := debian/$(PKG)/usr/share/arcade-retropie/fragments/$(PKG)
+
+%:
+	dh $@
+
+override_dh_auto_configure override_dh_auto_build override_dh_auto_test override_dh_auto_clean:
+
+override_dh_auto_install:
+	mkdir -p debian/$(PKG) $(FRAGMENT) debian/$(PKG)/usr/share/doc/$(PKG)
+	cp -a stage/root/. debian/$(PKG)/
+	cp -a stage/fragment/. $(FRAGMENT)/
+	cp stage/sources.txt debian/$(PKG)/usr/share/doc/$(PKG)/sources.txt
+	install -D -m 0755 arcade_retropie_config.py debian/$(PKG)/usr/sbin/arcade-retropie-config
+
+override_dh_fixperms:
+	dh_fixperms --exclude=usr/share/arcade-retropie

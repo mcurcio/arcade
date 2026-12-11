@@ -72,6 +72,8 @@ jobs:
             run: python3 -I -m unittest discover -s image/tests -v
           - part: platform
             run: python3 -I -m unittest discover -s packages/tests -v
+          - part: emulators
+            run: python3 -I -m unittest discover -s emulators/tests -v
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - run: ${{ matrix.run }}
