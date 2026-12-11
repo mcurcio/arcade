@@ -1,0 +1,1 @@
+{"release":"v0.1.0","systems":["nes"],"mounts":{"roms":{"source":"nas.example:/srv/roms"}},"updates":{"window":"3:00-5:00"}}
