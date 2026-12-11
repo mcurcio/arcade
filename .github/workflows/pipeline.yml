@@ -144,6 +144,14 @@ jobs:
           docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
             "$TRIXIE" bash /release/apt-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg "$DEBIAN"
           cat "$RUNNER_TEMP/http.log"
+      - name: A cabinet's install from it (every part together)
+        env:
+          DEBIAN: ${{ needs.version.outputs.debian }}
+        # The http.server from the step above still serves the repository (docs/release.md#the-install-check).
+        run: |
+          docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD:/src:ro" \
+            "$TRIXIE" bash /src/release/install-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg \
+            "$DEBIAN" /src/examples/profile.example.json
       - name: Summary
         run: |
           {

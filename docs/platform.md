@@ -88,7 +88,7 @@ Everything is in `/usr/share/arcade/`, built by
 | `retroarch/autoconfig/ControlBlock Arcade Gamepad.cfg` | RetroArch's joypad autoconfig for both ControlBlock pads, generated from `pins` | RetroArch, through [the frontend's prepare step](#the-frontend) |
 | `retroarch/retroarch.cfg` | RetroArch base settings plus the default hotkeys | arcade-retroarch ([below](#what-the-other-packages-read)) |
 | `emulationstation/es_input.cfg` | EmulationStation's input config: the ControlBlock pad (matched by name) and a keyboard, generated from `pins` | EmulationStation, seeded by [the prepare step](#the-frontend) |
-| `emulationstation/es_settings.cfg` | EmulationStation's first settings (theme `carbon`, screensaver dim after ten minutes, gamelists saved on exit) | EmulationStation, seeded by the prepare step |
+| `emulationstation/es_settings.cfg` | EmulationStation's first settings (theme `carbon-2021`, screensaver dim after ten minutes, gamelists saved on exit) | EmulationStation, seeded by the prepare step |
 
 `defaults.json` is the one home of the ControlBlock facts; the autoconfig, the base config's
 hotkeys and `es_input.cfg` are derived from it, so they cannot disagree. `generate.py` refuses a
@@ -169,8 +169,9 @@ The emulators part's packages are expected to:
   share is read-only), the agent's remaps, overrides and presets load, and the default hotkeys apply.
   RetroArch keeps the first value it reads for a key, so the include wins over the main config's own
   keys. arcade-retropie-config puts the line there ([configuration on the
-  cabinet](emulators.md#configuration-on-the-cabinet)), and the emulators' install test checks it;
-- install the `carbon` theme, the release's default `ThemeSet`.
+  cabinet](emulators.md#configuration-on-the-cabinet)), and [the release's install
+  check](release.md#the-install-check) checks it with arcade-defaults installed;
+- install the `carbon-2021` theme (`/etc/emulationstation/themes/carbon-2021`), the release's default `ThemeSet`.
 
 ## arcade-controlblock
 

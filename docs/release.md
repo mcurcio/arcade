@@ -27,7 +27,7 @@ How a pull request or a push to `main` becomes a signed apt repository and a bas
 | `version` | ubuntu-24.04 | [Computes the version](#versions); decides whether this run publishes |
 | `agent`, `platform` | their workflows | Build their packages at the release's Debian version (`debs-agent`, `debs-platform`) |
 | `emulators` | its workflow | Builds or restores the emulator packages (`debs-emulators`), at their own versions |
-| `repo` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing), verifies it and has apt read it over HTTP; uploads `apt-repo` and `apt-pubkey` |
+| `repo` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing), verifies it, has apt read it over HTTP and [installs it as a cabinet does](#the-install-check); uploads `apt-repo` and `apt-pubkey` |
 | `image` | its workflow | Builds the base image with this run's `debs-agent` and `apt-pubkey`; uploads `image` |
 | `publish` | ubuntu-24.04 | [Publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets |
 | `verify` | ubuntu-24.04-arm | [Verifies the published release](#verifying-a-release) at its download URL |
@@ -198,6 +198,23 @@ cabinet could then install the release. The `repo` job runs
 it against a local HTTP server, the `verify` job against the published release. For an `https://`
 URL it first installs `ca-certificates` from Debian, which the cabinet's OS has and the container
 image lacks; apt cannot reach an `https://` server without it.
+
+## The install check
+
+`release/install-check.sh <URL> <keyring> <version> <profile>` is the one place every part's packages
+meet before a card does. In an arm64 Debian trixie container with Raspberry Pi OS's archive added
+(the emulator packages link against its libraries) and the agent's source line for the release, it
+installs `arcade-agent` (as the base image does), then the agent's own transaction:
+`arcade=<version>` and every `arcade-lr-*` core the release lists at its listed version, with the
+agent's apt options and no recommends. It then checks that dpkg configured everything, that the user
+`arcade` exists and owns `/opt/retropie/configs/all` (arcade-defaults' postinst ran before
+arcade-retropie-config's trigger), that the frontend, the driver, the repair unit and both agent
+timers are enabled, that `es_systems.cfg` lists the nine required systems, that RetroArch's main
+config includes arcade's base settings first, that `systemd-analyze verify` passes on every
+`arcade*` unit, and that the installed agent validates the example profile against the installed
+schema and renders it (`render --dry-run`). The `repo` job runs it against the same local HTTP
+server, before anything is published. It cannot run a converge (no systemd as PID 1, no mounts, no
+ControlBlock) or show a screen: that is the hardware test's.
 
 ## Testing
 

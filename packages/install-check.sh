@@ -7,7 +7,8 @@
 #
 #   packages/install-check.sh DEBDIR        # as root, in a throwaway debian:trixie container
 #
-# arcade (the metapackage) is not installed: its other dependencies come from other parts.
+# arcade (the metapackage) is not installed: its other dependencies come from other parts. The
+# release's install check installs every part together (docs/release.md#the-install-check).
 set -eu
 
 debs=${1:?usage: install-check.sh DEBDIR}

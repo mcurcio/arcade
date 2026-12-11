@@ -215,8 +215,7 @@ package with apt in a fresh Raspberry Pi OS container, as a cabinet would, and c
 required package installed (apt resolved each `Depends`), every ELF file under `/opt/retropie` finds
 its libraries, `retroarch --version` runs, each core is in an `emulators.cfg`, `es_systems.cfg` lists
 the nine required systems with ROM folders under `/home/arcade/RetroPie/roms`, the configuration is
-`arcade`'s, RetroArch's main config includes arcade's base settings before its own keys, a second
-`apply` changes nothing, removing `arcade-lr-fceumm` removes its emulator line
+`arcade`'s, a second `apply` changes nothing, removing `arcade-lr-fceumm` removes its emulator line
 but not a changed file, and reinstalling restores it. It cannot show a frontend on a screen or a
 game running: that is hardware's.
 
