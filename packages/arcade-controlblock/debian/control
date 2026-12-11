@@ -4,7 +4,8 @@ Priority: optional
 Maintainer: arcade <noreply@example.invalid>
 Build-Depends: debhelper-compat (= 13),
  cmake,
- libgpiod-dev
+ libgpiod-dev,
+ libjsoncpp-dev
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/mcurcio/arcade

@@ -1,0 +1,28 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 852b8d6..b6c3a1f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -10,12 +10,11 @@ set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS} -g")
+ set(EXECUTABLE_NAME "controlblock")
+ 
+ include_directories(src/controlblock)
+-include_directories(src/lib/jsoncpp/include)
+ include_directories(src/lib/mcp23s17)
+ include_directories(src/lib/plog/include)
+ include_directories(src/lib/fmt/include)
+ 
+-add_subdirectory(src/lib/jsoncpp)
++find_package(jsoncpp REQUIRED CONFIG)
+ add_subdirectory(src/lib/mcp23s17)
+ add_subdirectory(src/lib/fmt)
+ 
+diff --git a/src/controlblock/config/CMakeLists.txt b/src/controlblock/config/CMakeLists.txt
+index af223c5..d459086 100644
+--- a/src/controlblock/config/CMakeLists.txt
++++ b/src/controlblock/config/CMakeLists.txt
+@@ -3,4 +3,4 @@ add_library(controlblock-config STATIC
+         SingleConfiguration.cpp
+         )
+ 
+-target_link_libraries(controlblock-config jsoncpp_lib_static)
++target_link_libraries(controlblock-config jsoncpp_lib)

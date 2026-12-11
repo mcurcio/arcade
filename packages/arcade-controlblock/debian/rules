@@ -7,11 +7,9 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 %:
 	dh $@ --buildsystem=cmake --sourcedirectory=upstream --builddirectory=build
 
-# Upstream's test (the SPI device path) runs in dh_auto_test; jsoncpp's own tests and the docs are off.
+# Upstream's test (the SPI device path) runs in dh_auto_test; the docs are off.
 override_dh_auto_configure:
-	dh_auto_configure -- -DBUILD_TESTING=ON -DBUILD_DOCUMENTATION=OFF \
-		-DJSONCPP_WITH_TESTS=OFF -DJSONCPP_WITH_POST_BUILD_UNITTEST=OFF \
-		-DJSONCPP_WITH_PKGCONFIG_SUPPORT=OFF
+	dh_auto_configure -- -DBUILD_TESTING=ON -DBUILD_DOCUMENTATION=OFF
 
 # Upstream's install target also writes its own /etc files; arcade ships its own (debian/install).
 override_dh_auto_install:

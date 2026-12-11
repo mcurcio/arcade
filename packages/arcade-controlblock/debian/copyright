@@ -2,10 +2,10 @@ Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: ControlBlockService2
 Upstream-Contact: Florian Müller (petrockblock.com)
 Source: https://github.com/petrockblog/ControlBlockService2
-Comment: Built from commit 1a6337fec86932197567a1449946812165532ccd with its submodules jsoncpp
- (d8cd848ede1071a25846cd90b4fddf269d868ff1), fmt (123e7f7fc33381a07a9d4d28ea2006f5132c503d) and
- plog (f4c22b03d5d3aa753cca8e716636ac4eb29b0917). ControlBlockService2's licence allows use and
- redistribution for non-commercial purposes only.
+Comment: Built from commit 1a6337fec86932197567a1449946812165532ccd with its submodules fmt
+ (123e7f7fc33381a07a9d4d28ea2006f5132c503d) and plog (f4c22b03d5d3aa753cca8e716636ac4eb29b0917),
+ and against Debian's libjsoncpp instead of its bundled jsoncpp. ControlBlockService2's licence
+ allows use and redistribution for non-commercial purposes only.
 
 Files: upstream/*
 Copyright: 2017 Florian Müller (contact@petrockblock.com)
@@ -26,13 +26,6 @@ License: ControlBlockService2
  The copyright holders request that bug fixes and improvements to the code
  should be forwarded to them so everyone can benefit from the modifications
  in future versions.
-
-Files: upstream/src/lib/jsoncpp/*
-Copyright: 2007-2010 Baptiste Lepilleur and The JsonCpp Authors
-License: public-domain or Expat
- The author explicitly disclaims copyright in all jurisdictions which
- recognize such a disclaimer; in such jurisdictions this software is released
- into the Public Domain. Elsewhere it is released under the Expat licence.
 
 Files: upstream/src/lib/fmt/*
 Copyright: 2012-present Victor Zverovich

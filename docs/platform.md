@@ -176,8 +176,11 @@ The emulators part's packages are expected to:
 
 The driver is [petrockblog/ControlBlockService2](https://github.com/petrockblog/ControlBlockService2)
 at commit `1a6337fec86932197567a1449946812165532ccd` (2026-08-06), the pin's one home being
-[`fetch-upstream.sh`](../packages/arcade-controlblock/fetch-upstream.sh), with the submodules that
-commit names: jsoncpp, fmt and plog (googletest, for upstream's own tests, is not fetched). Its
+[`fetch-upstream.sh`](../packages/arcade-controlblock/fetch-upstream.sh), with two of the submodules
+that commit names, fmt and plog. Neither googletest (upstream's own tests) nor the bundled jsoncpp
+is fetched: [`system-jsoncpp.patch`](../packages/arcade-controlblock/system-jsoncpp.patch) builds the
+driver against Debian's `libjsoncpp` instead, since Debian policy forbids an embedded copy of a
+library Debian ships and lintian's `embedded-library` check fails the build on one. Its
 licence allows use and redistribution **for non-commercial purposes only**, like four of the cores
 ([licences](../README.md#licence)); the package's copyright file carries it.
 
@@ -196,7 +199,7 @@ Read in that commit's source:
   2.2.1 has them) and the 1.x API otherwise. That `gpiochip0` is the Pi 5's 54-line RP1 bank is
   upstream's statement (a comment in `PowerSwitch.cpp`); the reports that kernel 6.6 broke the
   driver date from when the Pi 5's header was `gpiochip4`.
-- **Build.** CMake 3.10 or newer, a C++17 compiler, `libgpiod-dev`; Doxygen only for the optional
+- **Build.** CMake 3.10 or newer, a C++17 compiler, `libgpiod-dev` (and, patched, `libjsoncpp-dev`); Doxygen only for the optional
   docs. The single test (`MCP23S17PathTest`) runs at build.
 - **Run.** As root, needing `/dev/spidev0.0`, `/dev/gpiochip0` and `/dev/uinput`. It reads
   `/etc/controlblockconfig.cfg` (JSON with comments), polls every 25 ms, logs to
@@ -283,7 +286,7 @@ choice, and the agent installs them ([packages](agent.md#packages)).
 ```bash
 packages/build-deb.sh arcade-defaults [VERSION] [OUTDIR]       # any machine with debhelper and python3
 packages/build-deb.sh arcade [VERSION] [OUTDIR]
-packages/build-deb.sh arcade-controlblock [VERSION] [OUTDIR]   # on arm64 Debian trixie: also git, cmake, libgpiod-dev
+packages/build-deb.sh arcade-controlblock [VERSION] [OUTDIR]   # on arm64 Debian trixie: also git, cmake, libgpiod-dev, libjsoncpp-dev
 ```
 
 `VERSION` is the Debian version ([how a release tag maps to it](profile.md#release-tags-and-package-versions));

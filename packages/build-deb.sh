@@ -9,8 +9,8 @@
 # of packages/PACKAGE, so the tree never holds a version, a fetched source or build output.
 # ARCADE_SKIP_TESTS=1 skips packages/tests (for a CI job that has just run them).
 #
-# Needs build-essential, dpkg-dev, debhelper and python3; arcade-controlblock also needs git, cmake
-# and libgpiod-dev, and builds only for the architecture it runs on (arm64 for a cabinet).
+# Needs build-essential, dpkg-dev, debhelper and python3; arcade-controlblock also needs git, cmake,
+# libgpiod-dev and libjsoncpp-dev, and builds only for the architecture it runs on (arm64 for a cabinet).
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)

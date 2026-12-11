@@ -55,7 +55,7 @@ jobs:
             -v "$PWD:/src" -v "$RUNNER_TEMP/debs:/out" -w /src "$TRIXIE" sh -euc '
               apt-get update -q
               DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-                build-essential debhelper dpkg-dev python3 git ca-certificates cmake libgpiod-dev lintian
+                build-essential debhelper dpkg-dev python3 git ca-certificates cmake libgpiod-dev libjsoncpp-dev lintian
               git config --global --add safe.directory /src
               for package in arcade-defaults arcade arcade-controlblock; do
                 packages/build-deb.sh "$package" "$VERSION" /out
