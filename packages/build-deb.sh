@@ -4,7 +4,7 @@
 #   packages/build-deb.sh PACKAGE [VERSION] [OUTDIR]
 #
 # PACKAGE is arcade, arcade-defaults or arcade-controlblock. VERSION is the Debian version (a
-# release's, as docs/profile.md#release-tags-and-package-versions maps it: 1.4.0, 0.1.0~pr12.34);
+# release's, as docs/profile.md#release-tags-and-package-versions maps it: 1.4.0, 0.1.0~prc0123456789ab);
 # default $ARCADE_VERSION, else 0.0.0~dev. OUTDIR defaults to packages/dist. The build runs on a copy
 # of packages/PACKAGE, so the tree never holds a version, a fetched source or build output.
 # ARCADE_SKIP_TESTS=1 skips packages/tests (for a CI job that has just run them).

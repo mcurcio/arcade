@@ -1,0 +1,222 @@
+# The flat apt repository (docs/release.md#the-apt-repository): every package of the run in one
+# repository, signed (docs/release.md#signing), verified, read by apt in Debian trixie and installed
+# as a cabinet does (docs/release.md#the-install-check). Called by pipeline.yml; a proof skips only
+# the apt and install checks of a preview whose exact packages they already passed on
+# (docs/release.md#caches-and-proofs).
+#
+# Only the release's own call passes APT_SIGNING_KEY; every other caller passes no secrets.
+name: repo
+
+on:
+  workflow_call:
+    inputs:
+      flavor:
+        description: "'preview' or 'release' (docs/release.md#versions)"
+        type: string
+        required: true
+      debian:
+        description: The Debian version of arcade's own packages
+        type: string
+        required: true
+      agent-key:
+        description: The exact cache entry of the agent package (a preview); empty for the debs-agent artifact
+        type: string
+        required: false
+        default: ""
+      platform-key:
+        description: The exact cache entry of the platform packages (a preview); empty for the debs-platform artifact
+        type: string
+        required: false
+        default: ""
+      set-key:
+        description: The exact cache entry of the emulator set; empty for this run's emulators-set artifact
+        type: string
+        required: false
+        default: ""
+      checks:
+        description: "'run' runs the apt and install checks; 'hit' when a proof covers these packages"
+        type: string
+        required: false
+        default: run
+    secrets:
+      APT_SIGNING_KEY:
+        description: The stable signing key; only the release passes it (docs/release.md#signing)
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repo:
+    name: apt repository
+    # arm64, as the cabinet: the apt check below downloads every package for its own architecture.
+    runs-on: ubuntu-24.04-arm
+    env:
+      DEBIAN: ${{ inputs.debian }}
+      FLAVOR: ${{ inputs.flavor }}
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      # Every check runs on a release and wherever no proof covers it.
+      CHECKS: ${{ (inputs.flavor == 'release' || inputs.checks == 'run') && 'run' || 'hit' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # Each input from its exact cache entry, or from this run's artifact when it was made here.
+      - if: inputs.agent-key != ''
+        id: agent
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-agent
+          key: ${{ inputs.agent-key }}
+      - if: inputs.agent-key == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debs-agent
+          path: ${{ runner.temp }}/entry-agent
+      - if: inputs.platform-key != ''
+        id: platform
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-platform
+          key: ${{ inputs.platform-key }}
+      - if: inputs.platform-key == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debs-platform
+          path: ${{ runner.temp }}/entry-platform
+      - if: inputs.set-key != ''
+        id: set
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/emulators-set
+          key: ${{ inputs.set-key }}
+      - if: inputs.set-key == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: emulators-set
+          path: ${{ runner.temp }}/emulators-set
+      - name: Every entry restored exactly
+        env:
+          AGENT: ${{ inputs.agent-key }}|${{ steps.agent.outputs.cache-matched-key }}
+          PLATFORM: ${{ inputs.platform-key }}|${{ steps.platform.outputs.cache-matched-key }}
+          SET: ${{ inputs.set-key }}|${{ steps.set.outputs.cache-matched-key }}
+        run: |
+          for pair in "$AGENT" "$PLATFORM" "$SET"; do
+            key=${pair%%|*} matched=${pair#*|}
+            if [ -n "$key" ] && [ "$matched" != "$key" ]; then
+              echo "::error::entry $key is gone: use Re-run all jobs"
+              exit 1
+            fi
+          done
+          { echo '### packages'; echo '```'; (cd "$RUNNER_TEMP" && find entry-agent entry-platform emulators-set -name '*.deb' -exec sha256sum {} + | sort -k2); echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # Whatever path the set took (a cached set, this run's builds), no emulator version a release
+      # published ships with other bytes: a release fails on it, a preview warns that the next
+      # release would (docs/emulators.md#from-a-published-release).
+      - name: Released emulator versions are the released bytes
+        run: |
+          rc=0
+          python3 -I release/fetch-released-deb.py check "$RUNNER_TEMP/emulators-set" | tee "$RUNNER_TEMP/canonical" || rc=$?
+          { echo '### emulator versions against the published releases'; echo '```'; cat "$RUNNER_TEMP/canonical"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          case $rc in
+            0) ;;
+            1) if [ "$FLAVOR" = release ]; then
+                 echo "::error::a version a release published has other bytes here (DIFFERS, above): docs/emulators.md#from-a-published-release says how to clear it"
+                 exit 1
+               fi
+               echo "::warning::a version a release published has other bytes here (DIFFERS, above): the next release would fail on it" ;;
+            *) echo "::error::cannot check the emulator versions against the published releases (exit $rc, above): re-run the job"
+               exit 1 ;;
+          esac
+      - name: Assemble
+        run: release/assemble-repo.sh "$DEBIAN" "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/entry-agent" "$RUNNER_TEMP/entry-platform" "$RUNNER_TEMP/emulators-set"
+      - name: Sign
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          if [ "$FLAVOR" = release ]; then
+            # The stable key, and only the one the repository commits (docs/release.md#signing).
+            stable=$(python3 -I image/imagecheck.py fingerprints release/keys/arcade-archive-keyring.asc)
+            release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey" --expect-fingerprint "$stable"
+          elif [ -n "$APT_SIGNING_KEY" ]; then
+            echo "::error::a preview was given APT_SIGNING_KEY; only the release's call passes it (docs/release.md#signing)"
+            exit 1
+          else
+            release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey"
+          fi
+      - name: Verify
+        run: release/verify-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
+      - name: apt in Debian trixie reads it (served over HTTP)
+        if: env.CHECKS == 'run'
+        run: |
+          trixie=$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)
+          mkdir -p "$RUNNER_TEMP/proof"
+          python3 -I -m http.server --bind 127.0.0.1 --directory "$RUNNER_TEMP/apt-repo" 8080 > "$RUNNER_TEMP/http.log" 2>&1 &
+          for _ in $(seq 50); do curl -fsS -o /dev/null http://127.0.0.1:8080/Release && break; sleep 0.2; done
+          docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
+            "$trixie" bash /release/apt-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg "$DEBIAN" \
+            2>&1 | tee "$RUNNER_TEMP/proof/log"
+          cat "$RUNNER_TEMP/http.log"
+      - name: A cabinet's install from it (every part together)
+        if: env.CHECKS == 'run'
+        # The http.server from the step above still serves the repository (docs/release.md#the-install-check).
+        run: |
+          trixie=$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)
+          docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD:/src:ro" \
+            "$trixie" bash /src/release/install-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg \
+            "$DEBIAN" /src/examples/profile.example.json 2>&1 | tee -a "$RUNNER_TEMP/proof/log"
+      - name: Proven by cache
+        if: env.CHECKS != 'run'
+        env:
+          AGENT: ${{ inputs.agent-key }}
+          PLATFORM: ${{ inputs.platform-key }}
+          SET: ${{ inputs.set-key }}
+        run: |
+          prefix=$(python3 -I release/ci-plan.py key proof-repo --entry "$AGENT" --entry "$PLATFORM" --entry "$SET" --debian "$DEBIAN")
+          echo "apt and install checks: proven by cache key \`$(python3 -I release/ci-plan.py lookup "$prefix")\`" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Summary
+        run: |
+          {
+            echo '### apt repository'
+            echo '```'
+            ls -l "$RUNNER_TEMP/apt-repo"
+            gpg --show-keys --with-fingerprint "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.asc"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Last, after every check passed, on a preview whose inputs are all cache entries.
+      - id: proof
+        if: inputs.flavor == 'preview' && env.CHECKS == 'run' && inputs.agent-key != '' && inputs.platform-key != '' && inputs.set-key != ''
+        env:
+          AGENT: ${{ inputs.agent-key }}
+          PLATFORM: ${{ inputs.platform-key }}
+          SET: ${{ inputs.set-key }}
+        run: |
+          { echo "apt and install checks passed on $AGENT $PLATFORM $SET"; tail -n 80 "$RUNNER_TEMP/proof/log"; } > "$RUNNER_TEMP/proof/proof.txt"
+          rm "$RUNNER_TEMP/proof/log"
+          echo "key=$(python3 -I release/ci-plan.py key proof-repo --entry "$AGENT" --entry "$PLATFORM" --entry "$SET" --debian "$DEBIAN")" >> "$GITHUB_OUTPUT"
+      - if: steps.proof.outputs.key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/proof
+          key: ${{ steps.proof.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # The repository is published only from a release; a preview's image needs only the public key.
+      - if: inputs.flavor == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-repo
+          path: ${{ runner.temp }}/apt-repo/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.flavor == 'release' && 'apt-pubkey' || format('apt-pubkey-{0}', inputs.flavor) }}
+          path: ${{ runner.temp }}/apt-pubkey/*
+          if-no-files-found: error
+          retention-days: 7

@@ -36,8 +36,8 @@ while IFS= read -r -d '' deb; do
 	arch=$(dpkg-deb --field "$deb" Architecture)
 	id="${package}_${deb_version}_${arch}"
 	sum=$(sha256sum "$deb" | cut -d' ' -f1)
-	# The same package from two artifacts (a merged artifact and its parts) is one file; two different
-	# files claiming the same package, version and architecture is a broken release.
+	# The same package from two artifacts is one file; two different files claiming the same package,
+	# version and architecture is a broken release.
 	if [ -n "${seen_id[$id]:-}" ]; then
 		if [ "${seen_id[$id]}" != "$sum" ]; then
 			echo "assemble-repo: two different files are $id: $deb and an earlier one" >&2

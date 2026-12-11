@@ -4,7 +4,7 @@
 #   agent/build-deb.sh [VERSION] [OUTDIR]
 #
 # VERSION is the Debian version (a release's, as docs/profile.md#release-tags-and-package-versions
-# maps it: 1.4.0, 0.1.0~pr12.34); default $ARCADE_VERSION, else 0.0.0~dev. OUTDIR defaults to
+# maps it: 1.4.0, 0.1.0~prc0123456789ab); default $ARCADE_VERSION, else 0.0.0~dev. OUTDIR defaults to
 # agent/dist. The build runs on a copy of agent/ so the tree never holds a version or build output.
 # Needs build-essential, dpkg-dev, debhelper and python3. ARCADE_SKIP_TESTS=1 skips the unit tests
 # (for a CI job that has just run them).

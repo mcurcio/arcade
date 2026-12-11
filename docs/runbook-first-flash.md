@@ -31,8 +31,8 @@ stable key and never deleted ([publishing](release.md#publishing)); until `1.0.0
 as a prerelease. Use the newest: open the repository's Releases page (or
 `gh api repos/mcurcio/arcade/releases --jq '[.[] | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))][0].tag_name'`)
 and note its exact tag. Call it `<tag>` below, and `<version>` the tag without its `v` (`v0.1.0`
-gives `0.1.0`). Tags with a `-pr.` suffix are old pull-request builds signed with one-off keys: do
-not flash them.
+gives `0.1.0`). Tags with a `-pr.` suffix are preview builds signed with one-off keys: do not flash
+them.
 
 From that release download two assets:
 
@@ -221,7 +221,7 @@ systemctl --failed                                # anything failed
 findmnt -t nfs,nfs4                               # the shares under /home/arcade/RetroPie
 systemctl status arcade-frontend                  # EmulationStation on tty1
 journalctl -b -u arcade-frontend                  # its log, if the screen stays black
-dpkg -l 'arcade*'                                 # installed versions: all 0.1.0~pr<PR>.<run> or +arcade<N>
+dpkg -l 'arcade*'                                 # installed versions: the release's <version>, or +arcade<N>
 cat /boot/firmware/arcade.txt                     # dtparam=spi=on after the first converge
 ```
 

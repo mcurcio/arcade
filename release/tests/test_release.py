@@ -59,6 +59,9 @@ def build_deb(out: Path, package: str, deb_version: str, arch: str, payload: str
     return deb
 
 
+BUILD_ID = "0123456789ab"
+
+
 class VersionTest(unittest.TestCase):
     def test_tags_map_to_debian_versions(self) -> None:
         # docs/profile.md#release-tags-and-package-versions
@@ -66,16 +69,21 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(
             version.from_tag("v0.1.0-pr.12.34"), version.Version("v0.1.0-pr.12.34", "0.1.0-pr.12.34", "0.1.0~pr12.34")
         )
+        self.assertEqual(
+            version.from_tag(f"v0.1.0-pr.c{BUILD_ID}"),
+            version.Version(f"v0.1.0-pr.c{BUILD_ID}", f"0.1.0-pr.c{BUILD_ID}", f"0.1.0~prc{BUILD_ID}"),
+        )
 
     def test_preview_and_release(self) -> None:
-        self.assertEqual(version.preview(12, 34).debian, "0.1.0~pr12.34")
-        self.assertEqual(version.preview(12, 34).tag, "v0.1.0-pr.12.34")
+        self.assertEqual(version.preview(BUILD_ID).debian, f"0.1.0~prc{BUILD_ID}")
+        self.assertEqual(version.preview(BUILD_ID).tag, f"v0.1.0-pr.c{BUILD_ID}")
         self.assertEqual(version.release("2.3.4").tag, "v2.3.4")
         for bad in ("v2.3.4", "2.3", "02.3.4", "2.3.4-rc.1"):
             with self.assertRaises(version.VersionError, msg=bad):
                 version.release(bad)
-        with self.assertRaises(version.VersionError):
-            version.preview(0, 1)
+        for bad in ("0123456789a", "0123456789AB", "0123456789abc", ""):
+            with self.assertRaises(version.VersionError, msg=bad):
+                version.preview(bad)
 
     def test_tag_pattern_is_the_schemas(self) -> None:
         schema = json.loads((ROOT / "schema" / "profile.schema.json").read_text())
@@ -83,22 +91,119 @@ class VersionTest(unittest.TestCase):
         samples = [
             "v1.4.0", "v0.1.0-pr.12.34", "v0.0.0", "v10.20.30-pr.1.1", "1.4.0", "v1.4", "v01.4.0",
             "v1.4.0-pr.0.1", "v1.4.0-pr.1", "v1.4.0-rc.1", "v1.4.0-pr.12.34 ", "v1.4.0-pr.12.034",
+            f"v0.1.0-pr.c{BUILD_ID}", "v0.1.0-pr.c0123456789a", "v0.1.0-pr.c0123456789AB", "v0.1.0-pr.0123456789ab",
+            f"v0.1.0-pr.c{BUILD_ID}0",
         ]
         for sample in samples:
             self.assertEqual(bool(pattern.search(sample)), bool(version.TAG.fullmatch(sample)), sample)
 
-    def test_previews_sort_below_their_release(self) -> None:
+    def test_previews_sort_below_their_release_and_above_the_old_form(self) -> None:
         if shutil.which("dpkg") is None:
             raise AssertionError("this test needs dpkg")
-        lower = version.preview(12, 34).debian
+        lower = version.preview(BUILD_ID).debian
         run("dpkg", "--compare-versions", lower, "lt", "0.1.0")
-        run("dpkg", "--compare-versions", lower, "lt", version.preview(12, 35).debian)
-        run("dpkg", "--compare-versions", version.preview(9, 99).debian, "lt", lower)
+        run("dpkg", "--compare-versions", version.from_tag("v0.1.0-pr.99.99").debian, "lt", lower)
+
+    def test_plan_is_a_preview_without_a_next_version(self) -> None:
+        lines = dict(line.split("=", 1) for line in version.plan_lines("", None).splitlines())
+        self.assertEqual(lines["flavor"], "preview")
+        self.assertRegex(lines["id"], r"^[0-9a-f]{12}$")
+        self.assertEqual(lines["tag"], f"v0.1.0-pr.c{lines['id']}")
+        self.assertEqual(lines["tag"], lines["preview_tag"])
+        self.assertEqual(lines["epoch"], str(version.PREVIEW_EPOCH))
+
+    def test_plan_of_a_release(self) -> None:
+        lines = dict(line.split("=", 1) for line in version.plan_lines("1.2.3", 1700000000).splitlines())
+        self.assertEqual((lines["flavor"], lines["tag"], lines["debian"], lines["epoch"]), ("release", "v1.2.3", "1.2.3", "1700000000"))
+        self.assertEqual(lines["preview_debian"], f"0.1.0~prc{lines['id']}")
+        with self.assertRaises(version.VersionError):
+            version.plan_lines("1.2.3", None)
 
     def test_cli_prints_github_outputs(self) -> None:
-        out = run(sys.executable, "-I", RELEASE / "version.py", "preview", "--pr", "7", "--run", "8").stdout
-        self.assertEqual(out, "tag=v0.1.0-pr.7.8\nplain=0.1.0-pr.7.8\ndebian=0.1.0~pr7.8\n")
+        out = run(sys.executable, "-I", RELEASE / "version.py", "tag", f"v0.1.0-pr.c{BUILD_ID}").stdout
+        self.assertEqual(out, f"tag=v0.1.0-pr.c{BUILD_ID}\nplain=0.1.0-pr.c{BUILD_ID}\ndebian=0.1.0~prc{BUILD_ID}\n")
         self.assertEqual(run(sys.executable, "-I", RELEASE / "version.py", "tag", "v1.4", check=False).returncode, 2)
+
+
+class BuildIdTest(unittest.TestCase):
+    """The build id names the bytes of arcade's own packages (docs/release.md#versions)."""
+
+    def setUp(self) -> None:
+        # A throwaway repository holding the id's inputs, so a change can be made and hashed.
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        tracked = run("git", "-C", ROOT, "ls-files", "-z", "--", *version.ID_TREES, *version.ID_FILES, "emulators").stdout
+        for rel in filter(None, tracked.split("\0")):
+            (self.tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, self.tmp / rel)
+        run("git", "-C", self.tmp, "init", "-q")
+        run("git", "-C", self.tmp, "add", "-A")
+
+    def changed(self, rel: str, text: str = "\n# changed\n") -> str:
+        before = version.build_id(self.tmp)
+        with (self.tmp / rel).open("a") as handle:
+            handle.write(text)
+        run("git", "-C", self.tmp, "add", "-A")
+        return before
+
+    def test_the_same_inputs_give_the_same_id(self) -> None:
+        before = version.build_id(self.tmp)
+        # Only tracked content counts: an untracked file, such as build output, changes nothing.
+        (self.tmp / "agent" / "untracked.txt").write_text("x")
+        self.assertEqual(before, version.build_id(self.tmp))
+
+    def test_inputs_change_it(self) -> None:
+        for rel in ("agent/bin/arcade-agent", "packages/build-deb.sh", ".github/workflows/agent.yml",
+                    ".github/workflows/platform.yml", "release/version.py"):
+            with self.subTest(rel):
+                self.assertNotEqual(self.changed(rel), version.build_id(self.tmp))
+
+    def test_an_emulator_version_changes_it(self) -> None:
+        data = json.loads((self.tmp / "emulators/modules.json").read_text())
+        before = version.build_id(self.tmp)
+        entry = next(e for e in data["modules"] if e["package"] == "arcade-retroarch")
+        entry["revision"] += 1
+        (self.tmp / "emulators/modules.json").write_text(json.dumps(data, indent=2) + "\n")
+        self.assertNotEqual(before, version.build_id(self.tmp))
+
+    def test_tests_do_not_change_it(self) -> None:
+        self.assertEqual(self.changed("agent/tests/test_versions.py"), version.build_id(self.tmp))
+        self.assertEqual(self.changed("packages/tests/test_platform.py"), version.build_id(self.tmp))
+
+    def test_no_shipped_file_is_excluded_from_it(self) -> None:
+        # Every file a package ships must change the id: its install lists' sources and the package
+        # trees packages/build-deb.sh copies whole (docs/release.md#versions).
+        shipped = []
+        for line in (ROOT / "agent/debian/arcade-agent.install").read_text().splitlines():
+            if line.strip():
+                shipped += [p.relative_to(ROOT).as_posix() for p in sorted(ROOT.joinpath("agent").glob(line.split()[0]))]
+        tracked = run("git", "-C", ROOT, "ls-files", "-z", "--", "packages/arcade", "packages/arcade-defaults",
+                      "packages/arcade-controlblock").stdout
+        shipped += list(filter(None, tracked.split("\0")))
+        self.assertGreater(len(shipped), 10)
+        for rel in shipped:
+            self.assertTrue(version.is_input(rel), f"{rel} ships in a package but the build id ignores it")
+
+
+def stable_fingerprint() -> str:
+    """The committed stable key's fingerprint (docs/release.md#the-stable-signing-key)."""
+    shown = run("gpg", "--batch", "--with-colons", "--show-keys", RELEASE / "keys" / "arcade-archive-keyring.asc").stdout
+    return next(line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:"))
+
+
+class KeysTest(unittest.TestCase):
+    def test_the_committed_stable_key_is_one_public_ed25519_key(self) -> None:
+        require_tools()
+        path = RELEASE / "keys" / "arcade-archive-keyring.asc"
+        text = path.read_text()
+        self.assertNotIn("PRIVATE KEY", text)
+        shown = run("gpg", "--batch", "--with-colons", "--show-keys", path).stdout
+        self.assertEqual(len([line for line in shown.splitlines() if line.startswith("pub:")]), 1)
+        self.assertRegex(stable_fingerprint(), r"^[0-9A-F]{40}$")
+
+    def test_nothing_under_release_keys_is_private(self) -> None:
+        for path in sorted((RELEASE / "keys").iterdir()):
+            self.assertNotIn("PRIVATE KEY", path.read_text(errors="replace"), path.name)
 
 
 class RepositoryTest(unittest.TestCase):
@@ -185,6 +290,32 @@ class RepositoryTest(unittest.TestCase):
             shown = run("gpg", "--batch", "--with-colons", "--show-keys", self.pub / name).stdout
             self.assertEqual([line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:")], [fpr])
         self.verify()
+        # The release form: the expected fingerprint signs.
+        out = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", fpr.lower(),
+                  env={"APT_SIGNING_KEY": secret}).stdout
+        self.assertIn(fpr, out)
+
+    def test_a_release_refuses_any_other_key(self) -> None:
+        # docs/release.md#signing: a release signs only with the committed stable fingerprint.
+        home = self.tmp / "gnupg"
+        home.mkdir(mode=0o700)
+        env = {"GNUPGHOME": str(home)}
+        run("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "test key", "ed25519", "sign", "never", env=env)
+        secret = run("gpg", "--batch", "--armor", "--export-secret-keys", env=env).stdout
+        run("gpgconf", "--kill", "all", env=env, check=False)
+        self.assemble()
+        stable = stable_fingerprint()
+        wrong = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", stable,
+                    env={"APT_SIGNING_KEY": secret}, check=False)
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn(f"not the expected {stable}", wrong.stderr)
+        self.assertFalse((self.repo / "InRelease").exists())
+        empty = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", stable,
+                    env={"APT_SIGNING_KEY": ""}, check=False)
+        self.assertEqual(empty.returncode, 1)
+        self.assertIn("needs APT_SIGNING_KEY", empty.stderr)
+        bad = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", "1234", check=False)
+        self.assertEqual(bad.returncode, 2)
 
     def test_a_tampered_package_fails(self) -> None:
         self.assemble()

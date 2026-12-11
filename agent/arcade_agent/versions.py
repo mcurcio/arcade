@@ -5,18 +5,17 @@ from __future__ import annotations
 import re
 
 # docs/profile.md#release-tags-and-package-versions; the schema's `release` pattern is the same.
-TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-pr\.([1-9][0-9]*)\.([1-9][0-9]*))?$")
+TAG = re.compile(
+    r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-pr\.(?:[1-9][0-9]*\.[1-9][0-9]*|c[0-9a-f]{12}))?$"
+)
 
 
 def package_version(tag: str) -> str:
-    """v1.4.0 -> 1.4.0; v0.1.0-pr.12.34 -> 0.1.0~pr12.34 (sorts below 0.1.0)."""
-    m = TAG.match(tag)
-    if not m:
+    """v1.4.0 -> 1.4.0; a preview's `-pr.` becomes `~pr`, so it sorts below its release:
+    v0.1.0-pr.c0123456789ab -> 0.1.0~prc0123456789ab, v0.1.0-pr.12.34 -> 0.1.0~pr12.34."""
+    if not TAG.fullmatch(tag):
         raise ValueError(f"not a release tag: {tag!r}")
-    base = ".".join(m.group(i) for i in (1, 2, 3))
-    if m.group(4):
-        return f"{base}~pr{m.group(4)}.{m.group(5)}"
-    return base
+    return tag[1:].replace("-pr.", "~pr", 1)
 
 
 def _order(c: str) -> int:

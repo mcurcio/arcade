@@ -10,6 +10,7 @@ change it, and where each fact is written down. What arcade is and how it works 
 | What it is, licences, the systems and their cores | [README.md](README.md) |
 | The layers, the boot and converge flows, the release flow, who owns what | [docs/architecture.md](docs/architecture.md) |
 | Why it is built this way, the owner's requirements, the rejected alternatives, what hardware must still prove | [docs/decisions/0001-arcade-architecture.md](docs/decisions/0001-arcade-architecture.md) |
+| Why CI is a graph of jobs and caches what it proved (the keys themselves: [docs/release.md](docs/release.md#caches-and-proofs)) | [docs/decisions/0002-ci-build-graph.md](docs/decisions/0002-ci-build-graph.md) |
 | The profile: every field, the order overrides resolve in, the schema subset, paths on the device | [docs/profile.md](docs/profile.md) |
 | The profile contract itself | [schema/profile.schema.json](schema/profile.schema.json) |
 | Each part: how it works and how to change it | `docs/<part>.md` (agent, image, platform, emulators, release), listed in [docs/README.md](docs/README.md) |
@@ -39,8 +40,9 @@ Each part owns only its paths.
 | `packages/arcade-controlblock/`, `packages/arcade-defaults/`, `packages/arcade/` | Platform and defaults packages | platform |
 | `emulators/` | RetroPie-Setup pin, module list, build and debhelper packaging | emulators |
 | `release/` | apt repository assembly, signing, version computation | release |
-| `.github/workflows/checks.yml` | Lint, unit tests, docs links | foundation (parts add entries) |
-| `.github/workflows/<part>.yml`, `.github/workflows/pipeline.yml` | Each part's reusable workflow; the pipeline that calls them in order | that part; release |
+| `.github/workflows/checks.yml` | Lint, unit tests, docs links; called by `pipeline.yml` | foundation (parts add steps) |
+| `.github/workflows/<part>.yml`, `.github/workflows/pipeline.yml` | Each part's reusable workflow; the pipeline that calls them as a job graph | that part; release |
+| `.github/actions/semantic-release/` | The composite action that runs semantic-release for `pipeline.yml` | release |
 | `docs/<part>.md` | Each part's own documentation | that part |
 
 ## Build and test

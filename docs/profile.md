@@ -21,7 +21,7 @@ release's `arcade-defaults` at `/usr/share/arcade/profile.schema.json`. Before a
 
 | Field | Required | Meaning |
 |---|---|---|
-| `release` | yes | The GitHub release tag of mcurcio/arcade to run, exactly, such as `v1.4.0` (the pattern also admits a pull request's build tag, `v0.1.0-pr.<PR>.<run>`, which is never published). The agent installs that release and downgrades only to exactly it, so rolling back is naming the older tag. |
+| `release` | yes | The GitHub release tag of mcurcio/arcade to run, exactly, such as `v1.4.0` (the pattern also admits a preview build's tag, `v0.1.0-pr.c<build id>` or the older `v0.1.0-pr.<PR>.<run>`, which is never published; previews are unordered among themselves). The agent installs that release and downgrades only to exactly it, so rolling back is naming the older tag. |
 | `systems` | yes | The systems to install and show, from the ten keys in the [README](../README.md#systems). Each installs its cores; a system left out has its cores removed. |
 | `mounts.roms` | yes | NFS share holding `<system>/` folders of ROMs. |
 | `mounts.bios`, `mounts.saves`, `mounts.media` | no | NFS shares for BIOS files, saves and states, and scraped media. Absent, local folders are used. |
@@ -71,7 +71,13 @@ The agent renders these into RetroArch remap files, per core for a system and pe
 | Release tag | Package version of `arcade` and its own packages |
 |---|---|
 | `v1.4.0` | `1.4.0` |
-| `v0.1.0-pr.12.34` | `0.1.0~pr12.34` (a pull request's build, never published; sorts below `0.1.0`) |
+| `v0.1.0-pr.c0123456789ab` | `0.1.0~prc0123456789ab` (a preview build, never published; sorts below `0.1.0`) |
+| `v0.1.0-pr.12.34` | `0.1.0~pr12.34` (the older preview form, before build ids; still accepted, since `v0.1.0-pr.1.6` was published) |
+
+`-pr.` becomes `~pr`, so a preview sorts below the release it previews. A preview's suffix is `c` and
+the 12 hex digits of its build id ([release.md#versions](release.md#versions)), so the same inputs
+always carry the same version; the `c` keeps the identifier alphanumeric. Previews are unordered
+among themselves, which does no harm: the agent installs exactly the release the profile names.
 
 ## Paths on the cabinet
 

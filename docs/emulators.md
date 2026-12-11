@@ -69,9 +69,9 @@ installed. So each module records `inputs`: a hash of the RetroPie-Setup pin, th
 `modules.json` entry (without `revision`) and every recipe file (`emulators/build`,
 `emulators/debian` and `emulators/tools` for a module; `emulators/build`, `emulators/common` and
 `emulators/tools` for `arcade-retropie-common`; tests excluded). `pins.py check`, run by the unit
-tests and by `emulators.yml` before anything builds, fails when a recorded hash is stale. The same
+tests and by the pipeline's `plan` job before anything builds, fails when a recorded hash is stale. The same
 hash, with the version, is the module's cache key, so an unchanged module is restored from the
-cache, never rebuilt under its old version.
+cache (or from a release that holds it), never rebuilt under its old version.
 
 ## How to bump
 
@@ -91,12 +91,18 @@ holds, which the [install test](#the-install-test) checks only in part.
 
 ## How a module is built
 
-`emulators.yml` runs one job per module on `ubuntu-24.04-arm` (`fail-fast: false`):
+The pipeline's `plan` job ([release](release.md#the-pipeline)) runs `pins.py check` and looks for the
+whole set of the current matrix in the cache ([the set and its index](#the-set-and-its-index)). Only
+the modules no cached set holds are in `emulators.yml`'s build matrix, one job per module on
+`ubuntu-24.04-arm` (`fail-fast: false`); with every module in a cached set, no build job runs.
 
-1. `pins.py check`, and the build matrix from `modules.json`.
-2. Restore `out/` from the cache under the module's key (`emulators-v1-<module>-<RetroPie-Setup
-   commit>-<version>-<inputs>`); on a hit, skip to 5.
-3. In a `debian:trixie` container, [`container.sh`](#the-build-container), then
+1. Take the package from a published release, verified ([below](#from-a-published-release)); on a
+   hit, skip to 4. This comes first, ahead of any cache entry, and a release that cannot be read or
+   does not verify fails the job: it is never a reason to build.
+2. Else restore `out/` from the module's own cache entry, the exact key the plan found under the
+   module's key (`emulators-v1-<module>-<RetroPie-Setup commit>-<version>-<inputs>`, from
+   `pins.py matrix`; the job checks `cache-matched-key`); on a hit, skip to 4.
+3. Else, in a `debian:trixie` container, [`container.sh`](#the-build-container), then
    `build-module.sh <module> out`:
    - fetch RetroPie-Setup at its pin and write the module pins into its scriptmodules;
    - run `retropie_packages.sh <module> depends`, `sources`, `build` as root for the user `arcade`,
@@ -109,11 +115,69 @@ holds, which the [install test](#the-install-test) checks only in part.
      [`emulators/debian/`](../emulators/debian) beside the stage, fills it in and runs
      `dpkg-buildpackage -b`; debhelper strips the binaries (no `-dbgsym` packages) and
      `dh_shlibdeps` computes the library dependencies against Raspberry Pi OS's packages.
-4. Check the `.deb`'s name and version, and save `out/` to the cache.
-5. Upload `debs-emulators-<module>`.
+4. Check the `.deb`'s name and version. A package that was built or fetched is saved to the cache
+   under the module's key with the run's id and attempt appended (`<key>-<run id>-<attempt>`): a run
+   cancelled while saving then reserves only its own key, which no later run asks for. Only a push
+   or a pull request saves. `main`'s pushes queue in one concurrency group, so no two runs in
+   `main`'s scope build one version side by side; the schedule and a run by hand, which have a group
+   of their own, keep what they built in their artifacts only.
+5. Upload `emu-<module>` (seven days); the job summary says whether it came from the cache, a
+   release or a build, with its SHA-256.
 
-Then the [install test](#the-install-test), and one artifact `debs-emulators` holding every
-`.deb` (the per-module artifacts are merged and deleted).
+Then `collect` and the [install test](#the-install-test). Pull requests read the entries `main`
+saved; `main` never reads a pull request's, so a module a pull request built is built once more on
+`main` after the merge, unless a release already holds it. Entries saved before saves carried a run
+suffix are still found under their bare key.
+
+### From a published release
+
+A released version is canonical: once a release has published a package at a version, no other
+bytes ever ship under that version. [`release/fetch-released-deb.py`](../release/fetch-released-deb.py)
+reads every published `vX.Y.Z` release, newest first, verifying each one's `InRelease` with the
+committed stable key ([release.md#signing](release.md#signing)) through `gpgv` and its `Packages`
+against the signed SHA-256. It holds the rule in two places:
+
+- **`fetch`, in the build job**, takes the module's package at exactly its version from the newest
+  release that lists it, checked against `Packages`. These are bytes `main` itself built, signed and
+  published, so a pull request and `main` may both take them, and they win over a cache entry of the
+  same key. A version once released therefore never gets a second build, even after its cache entry
+  is evicted, and a cold cache rebuilds only versions no release holds.
+- **`check`, in `repo`**, compares every emulator `.deb` the run assembles, whichever way it came (a
+  cached set skips the build job altogether), with the SHA-256 that a release's signed `Packages`
+  lists for the same package and version; two releases that list one version with different bytes
+  fail it too. On a release a difference fails the job, so it is never published; on a preview it is
+  a warning that the next release would fail. The job summary lists each package as "the bytes of
+  `<tag>`", "in no release" or `DIFFERS`. It runs on every run, proof or not: it reads two small
+  files per release and takes about a second.
+
+Either fails the job, and is never treated as a miss, when GitHub cannot be reached after five
+tries (timeouts, resets, 408, 429 and 5xx are retried with backoff) or when a release does not
+verify (a missing index file counts): not knowing whether a release holds a version is no licence to
+build it. Re-run the job.
+
+A difference should not arise, since the release's bytes come first and only `main`'s queued pushes
+save entries in its scope. If one does, the summary names the package: delete the module entries
+(`emulators-v1-<module>-...`) and the set entries (`emulators-set-v1-...`) that hold it, in the
+repository's Actions caches, and re-run; the plan then misses the set and the build job fetches the
+released bytes.
+
+The script lives in `release/`, not `emulators/tools`, which is an input of every module.
+
+### The set and its index
+
+`collect` (ubuntu-24.04) runs when no cache entry holds the exact set. It restores the newest set
+an index names (exactly), adds this run's `emu-*` packages, each in a folder named by its module
+key, and drops any folder whose key is no longer in the matrix. It always uploads the result as the
+artifact `emulators-set`. When every module of the matrix is in it, required and optional alike, it
+saves it as the set entry `emulators-set-v1-<h(sorted module keys)>` and then the index
+`emulators-set-index-v1-<exact set entry key>`, which holds the module key list. An incomplete set (an
+optional module failed) is never saved, so one set key never names two contents, and earns no proof.
+As module entries are, a set and its index are saved only by a push or a pull request
+([above](#how-a-module-is-built)).
+
+On a miss of the exact set, `plan` takes the newest index whose set entry still exists, restores it
+(a few bytes) and builds only the modules the indexed set lacks. Keys and their formulas:
+[release.md#caches-and-proofs](release.md#caches-and-proofs).
 
 Locally, without an arm64 machine: `emulators/build/build-module.sh --dry-run <module> out` prints
 the actions; inside a `debian:trixie` container (`container.sh`, then `build-module.sh`) the whole
@@ -210,14 +274,22 @@ libraries runcommand sources). It is arch `all`.
 
 ## The install test
 
-After the builds, [`install-test.sh`](../emulators/build/install-test.sh) installs every built
-package with apt in a fresh Raspberry Pi OS container, as a cabinet would, and checks: every
+After `collect`, [`install-test.sh`](../emulators/build/install-test.sh) installs every package of
+the set (the set entry, or this run's `emulators-set` artifact) with apt in a fresh Raspberry Pi OS
+container made from the pinned Debian trixie (`release/tools.Dockerfile`'s `ARG TRIXIE`), as a
+cabinet would, and checks: every
 required package installed (apt resolved each `Depends`), every ELF file under `/opt/retropie` finds
 its libraries, `retroarch --version` runs, each core is in an `emulators.cfg`, `es_systems.cfg` lists
 the nine required systems with ROM folders under `/home/arcade/RetroPie/roms`, the configuration is
 `arcade`'s, a second `apply` changes nothing, removing `arcade-lr-fceumm` removes its emulator line
 but not a changed file, and reinstalling restores it. It cannot show a frontend on a screen or a
 game running: that is hardware's.
+
+On a preview whose set is a complete cache entry, the passed test saves a proof whose key hashes
+that exact set entry, every non-test file of `emulators/build` and `emulators/tools`,
+`modules.json`, the trixie image, `emulators.yml` and the plan's code; the next preview with the same
+set skips the test, and its summary names the proof. A release always runs it, and the schedule
+runs it again twice a week against the live archives ([release.md#caches-and-proofs](release.md#caches-and-proofs)).
 
 ## Modules known to fail
 
@@ -235,9 +307,10 @@ None is known to fail yet: no arm64 build has run. What to expect:
 ```bash
 python3 -I -m unittest discover -s emulators/tests -v   # capture, the configuration tool, pins (CI: checks.yml)
 python3 -I emulators/tools/pins.py check                # the inputs lock
-shellcheck --external-sources emulators/build/*.sh      # CI: checks.yml's shell job
+shellcheck --external-sources emulators/build/*.sh      # CI: checks.yml's lint job
 actionlint                                              # emulators.yml (CI: checks.yml)
 emulators/build/build-module.sh --dry-run lr-fceumm out # the actions a build would run
 ```
 
-Builds and the install test run only in `emulators.yml`.
+Builds and the install test run only in `emulators.yml`; `release/tests/test_ci_plan.py` covers the
+set's planning and the release fetch.

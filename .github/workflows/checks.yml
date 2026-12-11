@@ -1,82 +1,81 @@
 # Repository-wide checks: the profile contract, the docs' links, the workflows, shell scripts and each
-# part's unit tests. Builds (packages, emulators, image) are in each part's own workflow, called by
-# pipeline.yml. AGENTS.md#build-and-test lists the same commands for a local run.
+# part's unit tests. pipeline.yml calls it on every pull request and push to main, and its publish job
+# waits for it (docs/release.md#the-pipeline); builds are in each part's own workflow.
+# AGENTS.md#build-and-test lists the same commands for a local run.
+#
+# No triggers or concurrency of its own: called, it runs in the pipeline's run and its concurrency
+# group, and a group named here would equal the caller's (github.workflow is the caller's name) and
+# deadlock.
 name: checks
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  schema:
-    name: profile schema and example
+  lint:
+    name: lint
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # The pip cache is keyed by the OS, the Python version and the requirements file's hash.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: scripts/requirements-checks.txt
       - run: python -m pip install --no-deps -r scripts/requirements-checks.txt
-      - run: python -I scripts/check-schema.py
-
-  docs:
-    name: docs links
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: python3 -I scripts/check-links.py
-
-  workflows:
-    name: actionlint
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.13"
-      - run: python -m pip install --no-deps -r scripts/requirements-checks.txt
+      - name: profile schema and example
+        if: ${{ !cancelled() }}
+        run: python -I scripts/check-schema.py
+      - name: docs links
+        if: ${{ !cancelled() }}
+        run: python3 -I scripts/check-links.py
       # actionlint also runs shellcheck (preinstalled on the runner) over every run: block.
-      - run: actionlint -color
-
-  shell:
-    name: shellcheck
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # Every tracked shell script, whichever part owns it; none yet is a pass.
-      - run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck --external-sources
+      - name: actionlint
+        if: ${{ !cancelled() }}
+        run: actionlint -color
+      # A live check against Raspberry Pi's archive, so it runs on every push here rather than with
+      # the platform build, which a cache hit skips (docs/platform.md#the-kernel-pin).
+      - name: kernel pin
+        if: ${{ !cancelled() }}
+        run: python3 -I packages/arcade-controlblock/check-kernel-pin.py
+      # Every tracked shell script, whichever part owns it.
+      - name: shellcheck
+        if: ${{ !cancelled() }}
+        run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck --external-sources
 
   unit:
-    # Each part adds one entry: its name, and the command that runs its unit tests from the
-    # repository root with Debian's python3 (no pip installs: the agent is standard library only).
-    name: unit tests (${{ matrix.part }})
+    # Each part adds one step: its name, and the command that runs its unit tests from the repository
+    # root with the runner's python3 (no pip installs: the agent is standard library only). Every step
+    # runs even when an earlier one failed, so each part's suite reports.
+    name: unit tests
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: scripts
-            run: python3 -I -m unittest discover -s scripts/tests -v
-          - part: agent
-            run: python3 -I -m unittest discover -s agent/tests -t agent -v
-          - part: image
-            run: python3 -I -m unittest discover -s image/tests -v
-          - part: platform
-            run: python3 -I -m unittest discover -s packages/tests -v
-          - part: emulators
-            run: python3 -I -m unittest discover -s emulators/tests -v
-          # Also needs dpkg-deb, apt-ftparchive, gpg, curl and jq, which the runner image has.
-          - part: release
-            run: python3 -I -m unittest discover -s release/tests -v
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: ${{ matrix.run }}
+        with:
+          persist-credentials: false
+      - name: scripts
+        if: ${{ !cancelled() }}
+        run: python3 -I -m unittest discover -s scripts/tests -v
+      - name: agent
+        if: ${{ !cancelled() }}
+        run: python3 -I -m unittest discover -s agent/tests -t agent -v
+      - name: image
+        if: ${{ !cancelled() }}
+        run: python3 -I -m unittest discover -s image/tests -v
+      - name: platform
+        if: ${{ !cancelled() }}
+        run: python3 -I -m unittest discover -s packages/tests -v
+      - name: emulators
+        if: ${{ !cancelled() }}
+        run: python3 -I -m unittest discover -s emulators/tests -v
+      # Also needs dpkg-deb, apt-ftparchive, gpg, curl and jq, which the runner image has.
+      - name: release
+        if: ${{ !cancelled() }}
+        run: python3 -I -m unittest discover -s release/tests -v

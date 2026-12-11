@@ -5,7 +5,7 @@
 #   image/build.sh --release <tag> --agent-deb <file> --keyring <file> --out <dir> \
 #                  [--work <dir>] [--install-deps]
 #
-# --release     the release tag, with or without its leading v (v0.1.0, 0.1.0-pr.12.34)
+# --release     the release tag, with or without its leading v (v0.1.0, 0.1.0-pr.c0123456789ab)
 # --agent-deb   the arcade-agent .deb to install (from the debs-agent artifact)
 # --keyring     the release repository's public key, dearmored (from the apt-pubkey artifact)
 # --out         where the raw image lands, as arcade-base-<version>.img

@@ -10,9 +10,10 @@ Subcommands (each prints its result or fails naming why):
   partitions <sfdisk json>           each partition's byte offset and size, one line each, for losetup
   uncomment <template>               the example a boot template carries between its BEGIN and END
                                      example markers, uncommented, for cloud-init's schema check
-  check --boot D --root D --sfdisk-json F --keyring F --release R
+  check --boot D --root D --sfdisk-json F --keyring F --release R [--expect-fingerprint FPR]
                                      every property docs/image.md#what-the-smoke-check-proves lists,
                                      on the mounted partitions of a built image
+  fingerprints <keyring>             the fingerprint of each primary key in a keyring (binary or armored)
 
 The smoke check (image/inspect.sh) mounts the image and runs `check`; image/tests/ runs it on fake
 trees, so each rule is proven here without an arm64 build.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import re
 import sys
@@ -66,9 +68,9 @@ class CheckError(Exception):
 
 @dataclass(frozen=True)
 class Version:
-    tag: str  # v0.1.0-pr.12.34
-    plain: str  # 0.1.0-pr.12.34, used in file names
-    debian: str  # 0.1.0~pr12.34, the version of arcade's own packages
+    tag: str  # v0.1.0-pr.c0123456789ab
+    plain: str  # 0.1.0-pr.c0123456789ab, used in file names
+    debian: str  # 0.1.0~prc0123456789ab, the version of arcade's own packages
 
 
 def release_pattern(schema_path: Path = SCHEMA) -> re.Pattern[str]:
@@ -80,15 +82,10 @@ def release_pattern(schema_path: Path = SCHEMA) -> re.Pattern[str]:
 def parse_version(release: str, pattern: re.Pattern[str] | None = None) -> Version:
     tag = release if release.startswith("v") else f"v{release}"
     if not (pattern or release_pattern()).fullmatch(tag):
-        raise CheckError(f"release {release!r} is not a release tag (vX.Y.Z or vX.Y.Z-pr.<PR>.<run>)")
+        raise CheckError(f"release {release!r} is not a release tag (vX.Y.Z or a preview's vX.Y.Z-pr.<...>)")
     plain = tag[1:]
-    core, _, preview = plain.partition("-pr.")
-    if preview:
-        pr, run = preview.split(".")
-        debian = f"{core}~pr{pr}.{run}"
-    else:
-        debian = core
-    return Version(tag=tag, plain=plain, debian=debian)
+    # A preview's `-pr.` becomes `~pr` (docs/profile.md#release-tags-and-package-versions).
+    return Version(tag=tag, plain=plain, debian=plain.replace("-pr.", "~pr", 1))
 
 
 # Artifacts -----------------------------------------------------------------------------------------
@@ -132,6 +129,48 @@ def dearmor(text: str) -> bytes:
 def is_binary_openpgp(data: bytes) -> bool:
     # Every OpenPGP packet header has bit 7 set; a public key starts with tag 6 (old 0x99, new 0xC6).
     return len(data) > 2 and data[0] in (0x98, 0x99, 0x9A, 0xC6)
+
+
+def packets(data: bytes) -> list[tuple[int, bytes]]:
+    """(tag, body) of each OpenPGP packet in a binary keyring (RFC 4880, section 4.2)."""
+    out, i = [], 0
+    while i < len(data):
+        header = data[i]
+        if not header & 0x80:
+            raise CheckError(f"byte {i} of the keyring is not an OpenPGP packet header")
+        if header & 0x40:  # new format
+            tag, i = header & 0x3F, i + 1
+            first = data[i]
+            if first < 192:
+                length, i = first, i + 1
+            elif first < 224:
+                length, i = ((first - 192) << 8) + data[i + 1] + 192, i + 2
+            elif first == 255:
+                length, i = int.from_bytes(data[i + 1 : i + 5], "big"), i + 5
+            else:
+                raise CheckError("partial-length packets do not occur in a keyring")
+        else:  # old format
+            tag, kind, i = (header >> 2) & 0x0F, header & 0x03, i + 1
+            if kind == 3:
+                raise CheckError("indeterminate-length packets do not occur in a keyring")
+            size = (1, 2, 4)[kind]
+            length, i = int.from_bytes(data[i : i + size], "big"), i + size
+        if i + length > len(data):
+            raise CheckError("the keyring ends inside a packet")
+        out.append((tag, data[i : i + length]))
+        i += length
+    return out
+
+
+def fingerprints(keyring: bytes) -> list[str]:
+    """The v4 fingerprint of each primary key in a binary keyring, as gpg prints it."""
+    found = []
+    for tag, body in packets(keyring):
+        if tag == 6:
+            if not body or body[0] != 4:
+                raise CheckError(f"a primary key of version {body[0] if body else '?'}, expected 4")
+            found.append(hashlib.sha1(b"\x99" + len(body).to_bytes(2, "big") + body).hexdigest().upper())
+    return found
 
 
 def pick_keyring(artifact: Path) -> bytes:
@@ -284,6 +323,24 @@ def check_boot(boot: Path, version: Version) -> list[str]:
     return problems
 
 
+def check_trust(root: Path, keyring: bytes, fingerprint: str) -> list[str]:
+    """The image trusts exactly the expected key (docs/image.md#what-the-smoke-check-proves): its
+    keyring holds that one primary key, and no keyring apt reads holds any other arcade key."""
+    problems = []
+    expected = fingerprint.upper()
+    try:
+        held = fingerprints(keyring)
+    except CheckError as error:
+        return [f"the keyring is not an OpenPGP keyring: {error}"]
+    if held != [expected]:
+        problems.append(f"the keyring holds {held or 'no key'}, expected exactly {expected}")
+    for folder in ("etc/apt/trusted.gpg.d", "etc/apt/keyrings", "usr/share/keyrings"):
+        for path in sorted((root / folder).rglob("*")) if (root / folder).is_dir() else []:
+            if path.is_file() and path.relative_to(root).as_posix() != KEYRING_PATH and "arcade" in path.name:
+                problems.append(f"/{path.relative_to(root)} is another arcade keyring")
+    return problems
+
+
 def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
     problems = []
 
@@ -370,8 +427,11 @@ def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
     return problems
 
 
-def check_image(boot: Path, root: Path, sfdisk: dict, keyring: bytes, version: Version) -> list[str]:
-    return check_partitions(sfdisk) + check_boot(boot, version) + check_root(root, keyring, version)
+def check_image(
+    boot: Path, root: Path, sfdisk: dict, keyring: bytes, version: Version, fingerprint: str | None = None
+) -> list[str]:
+    problems = check_partitions(sfdisk) + check_boot(boot, version) + check_root(root, keyring, version)
+    return problems + (check_trust(root, keyring, fingerprint) if fingerprint else [])
 
 
 # Command line --------------------------------------------------------------------------------------
@@ -398,6 +458,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sfdisk-json", type=Path, required=True)
     p.add_argument("--keyring", type=Path, required=True)
     p.add_argument("--release", required=True)
+    p.add_argument("--expect-fingerprint", help="the one key the image must trust (a release: the stable key)")
+    p = sub.add_parser("fingerprints")
+    p.add_argument("keyring", type=Path)
     args = parser.parse_args(argv)
 
     try:
@@ -414,6 +477,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "partitions":
             for offset, size in partition_extents(json.loads(args.sfdisk_json.read_text())):
                 print(offset, size)
+        elif args.command == "fingerprints":
+            data = args.keyring.read_bytes()
+            for fpr in fingerprints(data if is_binary_openpgp(data) else dearmor(data.decode("ascii"))):
+                print(fpr)
         elif args.command == "uncomment":
             sys.stdout.write(uncomment_example(args.template.read_text(encoding="utf-8")))
         else:
@@ -423,6 +490,7 @@ def main(argv: list[str] | None = None) -> int:
                 json.loads(args.sfdisk_json.read_text()),
                 args.keyring.read_bytes(),
                 parse_version(args.release),
+                args.expect_fingerprint,
             )
             for problem in problems:
                 print(f"FAIL: {problem}")

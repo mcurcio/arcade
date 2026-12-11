@@ -1,61 +1,123 @@
-# The emulator packages (docs/emulators.md): one job per RetroPie-Setup module, built on an arm64
-# runner inside a Raspberry Pi OS (trixie) container, restored from the cache when nothing it is
-# built from changed; an install test of all of them together; one artifact, debs-emulators, holding
-# only .deb files (docs/architecture.md#releases). pipeline.yml calls it; it can also run by hand.
+# The emulator packages (docs/emulators.md): the modules the pipeline's plan found in no cached set
+# are each fetched from a published release, restored from their own cache entry, or built on an
+# arm64 runner inside a Raspberry Pi OS (trixie) container; `collect` adds them to the newest
+# cached set, and the install test checks the whole set together unless a proof covers it
+# (docs/emulators.md#how-a-module-is-built, docs/release.md#caches-and-proofs).
+#
+# pipeline.yml calls it with the plan's outputs; run by hand with no inputs it builds every module.
 name: emulators
 
 on:
   workflow_call:
+    inputs:
+      flavor:
+        description: "'preview' or 'release' (docs/release.md#versions)"
+        type: string
+        required: false
+        default: preview
+      misses:
+        description: The matrix of modules no cached set holds (JSON, from ci-plan.py); empty for every module
+        type: string
+        required: false
+        default: ""
+      set-key:
+        description: The exact cache entry of the whole set, when one exists; empty to collect it
+        type: string
+        required: false
+        default: ""
+      old-set-key:
+        description: The exact entry of the newest set an index names, to add the misses to
+        type: string
+        required: false
+        default: ""
+      install:
+        description: "'run' runs the install test; 'hit' when a proof covers the set"
+        type: string
+        required: false
+        default: run
+    outputs:
+      set-key:
+        description: The exact cache entry of the set collect saved (empty when it saved none)
+        value: ${{ jobs.collect.outputs.set-key }}
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  plan:
-    name: plan
+  # By hand only: every module, as the plan would list them on a cold cache.
+  modules:
+    name: modules
+    if: inputs.misses == ''
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # A recipe or pin change without a version bump fails here, before anything builds
-      # (docs/emulators.md#versions-and-the-inputs-lock).
+        with:
+          persist-credentials: false
       - run: python3 -I emulators/tools/pins.py check
       - id: matrix
         run: python3 -I emulators/tools/pins.py matrix >> "$GITHUB_OUTPUT"
 
   build:
     name: build ${{ matrix.module }}
-    needs: plan
+    needs: modules
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && (inputs.misses || needs.modules.outputs.matrix) != '[]' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
-    # An optional module (n64) may fail without failing the run; the install test and the merged
-    # artifact then go without it (docs/emulators.md#modules-known-to-fail).
+    # An optional module (n64) may fail without failing the run; the set is then incomplete, is not
+    # saved, and earns no proof (docs/emulators.md#modules-known-to-fail).
     continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+        include: ${{ fromJSON(inputs.misses || needs.modules.outputs.matrix) }}
+    env:
+      MODULE: ${{ matrix.module }}
+      PACKAGE: ${{ matrix.package }}
+      VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # A released version is canonical: main's published, stable-signed bytes come first, ahead of
+      # any cache entry, and a release that cannot be read or does not verify fails the job rather
+      # than let a second build ship under that version (docs/emulators.md#from-a-published-release).
+      - id: released
+        name: from a published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          python3 -I release/fetch-released-deb.py fetch "$PACKAGE" "$VERSION" out || rc=$?
+          case $rc in
+            0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "found=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::cannot tell whether a release holds $PACKAGE $VERSION (exit $rc, above); never built instead: re-run the job"
+               exit 1 ;;
+          esac
+      # The exact entry the plan found under the module's key; consumers never match by prefix
+      # (docs/release.md#caches-and-proofs).
       - id: cache
+        if: steps.released.outputs.found == 'false' && matrix.entry != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
-          key: ${{ matrix.cache_key }}
-      - name: build in a Raspberry Pi OS container
-        if: steps.cache.outputs.cache-hit != 'true'
-        env:
-          MODULE: ${{ matrix.module }}
+          key: ${{ matrix.entry }}
+      - id: build
+        name: build in a Raspberry Pi OS container
+        if: steps.released.outputs.found == 'false' && (matrix.entry == '' || steps.cache.outputs.cache-matched-key != matrix.entry)
         run: |
           docker run --rm -e MODULE -v "$PWD:/src" -w /src debian:trixie \
             bash -c 'emulators/build/container.sh && emulators/build/build-module.sh "$MODULE" out'
           sudo chown -R "$(id -u):$(id -g)" out
       - name: check the package
-        env:
-          PACKAGE: ${{ matrix.package }}
-          VERSION: ${{ matrix.version }}
         run: |
           shopt -s nullglob
           debs=(out/*.deb)
@@ -67,43 +129,181 @@ jobs:
           dpkg-deb --info "$deb"
           test "$(dpkg-deb --field "$deb" Package)" = "$PACKAGE"
           test "$(dpkg-deb --field "$deb" Version)" = "$VERSION"
-          dpkg-deb --contents "$deb" | grep -q "usr/share/arcade-retropie/fragments/$PACKAGE/manifest.json"
-      - if: steps.cache.outputs.cache-hit != 'true'
+          # grep reads the whole listing: an early exit (-q) kills dpkg-deb with SIGPIPE under pipefail.
+          dpkg-deb --contents "$deb" | grep -F "usr/share/arcade-retropie/fragments/$PACKAGE/manifest.json" > /dev/null
+      # Saved under this run's own key: a run cancelled mid-save then reserves only a key no other
+      # run will ever ask for. Only a push or a pull request saves: main's pushes queue in one group,
+      # so no two runs in main's scope build the same version side by side
+      # (docs/emulators.md#how-a-module-is-built).
+      - if: (steps.released.outputs.found == 'true' || steps.build.outcome == 'success') && (github.event_name == 'push' || github.event_name == 'pull_request')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
-          key: ${{ matrix.cache_key }}
+          key: ${{ matrix.cache_key }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: summary
+        env:
+          MATCHED: ${{ steps.cache.outputs.cache-matched-key }}
+          RELEASED: ${{ steps.released.outputs.found }}
+          BUILT: ${{ steps.build.outcome }}
+        run: |
+          if [ "$RELEASED" = true ]; then from="a published release"
+          elif [ "$BUILT" = success ]; then from=built
+          else from="cache key \`$MATCHED\`"; fi
+          echo "$MODULE: $from, $(sha256sum out/*.deb | cut -c1-64)" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: debs-emulators-${{ matrix.module }}
+          name: emu-${{ matrix.module }}
           path: out/*.deb
           if-no-files-found: error
           retention-days: 7
 
-  install-test:
-    name: install test
+  # The newest cached set plus this run's modules, pruned to the current matrix
+  # (docs/emulators.md#the-set-and-its-index).
+  collect:
+    name: collect
     needs: build
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && inputs.set-key == '' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      set-key: ${{ steps.save.outputs.key }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: echo "SET=$RUNNER_TEMP/emulators-set" >> "$GITHUB_ENV"
+      - id: old
+        if: inputs.old-set-key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/emulators-set
+          key: ${{ inputs.old-set-key }}
+      - if: inputs.old-set-key != '' && steps.old.outputs.cache-matched-key != inputs.old-set-key
+        env:
+          KEY: ${{ inputs.old-set-key }}
+        run: |
+          echo "::error::entry $KEY is gone: use Re-run all jobs"
+          exit 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: debs-emulators-*
-          merge-multiple: true
-          path: debs
-      - run: |
-          docker run --rm -v "$PWD:/src" -w /src debian:trixie \
-            bash -c 'emulators/build/container.sh && emulators/build/install-test.sh debs'
-
-  merge:
-    name: debs-emulators
-    needs: install-test
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          pattern: emu-*
+          path: ${{ runner.temp }}/emu
+      - name: Assemble the set
+        id: set
+        run: |
+          mkdir -p "$SET"
+          python3 -I emulators/tools/pins.py matrix | sed 's/^matrix=//' > "$RUNNER_TEMP/matrix.json"
+          # Each built or fetched module replaces its key's folder; any folder of a key no longer in
+          # the matrix goes.
+          jq -r '.[] | "\(.module) \(.cache_key)"' "$RUNNER_TEMP/matrix.json" | while read -r module key; do
+            if compgen -G "$RUNNER_TEMP/emu/emu-$module/*.deb" > /dev/null; then
+              rm -rf "${SET:?}/$key"
+              mkdir -p "$SET/$key"
+              cp "$RUNNER_TEMP/emu/emu-$module"/*.deb "$SET/$key/"
+            fi
+          done
+          jq -r '.[].cache_key' "$RUNNER_TEMP/matrix.json" | sort > "$RUNNER_TEMP/keys"
+          for dir in "$SET"/*/; do
+            name=$(basename "$dir")
+            grep -qxF "$name" "$RUNNER_TEMP/keys" || { echo "pruned $name"; rm -rf "$dir"; }
+          done
+          missing=$(python3 -I release/ci-plan.py missing-modules "$SET")
+          # Only a complete set is saved, so one set key never names two contents; and only by a push
+          # or a pull request, as the build job saves (docs/emulators.md#the-set-and-its-index).
+          if [ -n "$missing" ]; then
+            echo "::warning::the set lacks $(echo "$missing" | tr '\n' ' '): it travels as this run's artifact only"
+            echo "save=false" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" != push ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "::notice::a $GITHUB_EVENT_NAME run saves no set: it travels as this run's artifact only"
+            echo "save=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "prefix=$(python3 -I release/ci-plan.py key set)" >> "$GITHUB_OUTPUT"
+          { echo '### emulator set'; echo '```'; (cd "$SET" && find . -name '*.deb' -exec sha256sum {} + | sort -k2); echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: debs-emulators
-          pattern: debs-emulators-*
-          delete-merged: true
+          name: emulators-set
+          path: ${{ runner.temp }}/emulators-set
+          if-no-files-found: error
           retention-days: 7
+      - if: steps.set.outputs.save == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/emulators-set
+          key: ${{ steps.set.outputs.prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - id: save
+        if: steps.set.outputs.save == 'true'
+        env:
+          PREFIX: ${{ steps.set.outputs.prefix }}
+        run: |
+          key="$PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(python3 -I release/ci-plan.py lookup --exact "$key")" = "$key"
+          mkdir -p "$RUNNER_TEMP/set-index"
+          (cd "$SET" && find . -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | jq -R . | jq -s .) > "$RUNNER_TEMP/set-index/modules.json"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "index=$(python3 -I release/ci-plan.py key index --entry "$key")" >> "$GITHUB_OUTPUT"
+      # The index names the set, so the next plan finds the newest set without restoring it.
+      - if: steps.set.outputs.save == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/set-index
+          key: ${{ steps.save.outputs.index }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  install-test:
+    name: install test
+    needs: collect
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && inputs.install == 'run' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      SET_KEY: ${{ needs.collect.outputs.set-key || inputs.set-key }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - if: needs.collect.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: emulators-set
+          path: ${{ runner.temp }}/emulators-set
+      - id: entry
+        if: needs.collect.result != 'success'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/emulators-set
+          key: ${{ inputs.set-key }}
+      - name: The set's packages in one folder
+        env:
+          COLLECTED: ${{ needs.collect.result }}
+          MATCHED: ${{ steps.entry.outputs.cache-matched-key }}
+        run: |
+          if [ "$COLLECTED" != success ] && [ "$MATCHED" != "$SET_KEY" ]; then
+            echo "::error::entry $SET_KEY is gone: use Re-run all jobs"
+            exit 1
+          fi
+          mkdir -p debs
+          find "$RUNNER_TEMP/emulators-set" -name '*.deb' -exec cp {} debs/ \;
+          ls -l debs
+      - name: install test, in the pinned Debian trixie
+        run: |
+          trixie=$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)
+          mkdir -p "$RUNNER_TEMP/proof"
+          docker run --rm -v "$PWD:/src" -w /src "$trixie" \
+            bash -c 'emulators/build/container.sh && emulators/build/install-test.sh debs' 2>&1 | tee "$RUNNER_TEMP/proof/log"
+      # Last, after the test passed, on a preview with a complete set only (docs/emulators.md#the-install-test).
+      - id: proof
+        if: inputs.flavor == 'preview' && env.SET_KEY != ''
+        run: |
+          { echo "install test passed on $SET_KEY"; (cd debs && sha256sum ./*.deb); tail -n 50 "$RUNNER_TEMP/proof/log"; } > "$RUNNER_TEMP/proof/proof.txt"
+          rm "$RUNNER_TEMP/proof/log"
+          echo "key=$(python3 -I release/ci-plan.py key proof-emulators-install --entry "$SET_KEY")" >> "$GITHUB_OUTPUT"
+      - if: steps.proof.outputs.key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/proof
+          key: ${{ steps.proof.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}

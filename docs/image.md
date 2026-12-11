@@ -105,7 +105,7 @@ arcade's:
 |---|---|
 | `rpi5`, `image-rpios` (rpi-image-gen) | The Raspberry Pi 5 kernel and firmware; an MBR disk with a 512 MB FAT boot partition and an ext4 root, root and boot named by PARTUUID as on Raspberry Pi OS |
 | `arcade-os` | rpi-image-gen's `trixie-minbase` (Debian trixie arm64 with armhf multiarch, Raspberry Pi's archive, raspi-config, SSH server, timesyncd, Wi-Fi regulatory database) with NetworkManager and wpasupplicant instead of systemd-networkd and iwd, plus `cloud-init`, `rpi-cloud-init-mods`, `cloud-guest-utils` (growpart), `nfs-common`, `sudo` and `python3` |
-| `arcade-base` | `arcade-agent` from the `debs-agent` artifact (with its dependencies from Debian), `/usr/share/keyrings/arcade-archive-keyring.gpg` from `apt-pubkey`, the boot partition files above, `arcade-growfs`, the frontend user's sudo grant taken back |
+| `arcade-base` | `arcade-agent` from the `debs-agent` artifact (with its dependencies from Debian), `/usr/share/keyrings/arcade-archive-keyring.gpg`, the key it is given ([CI](#ci)), the boot partition files above, `arcade-growfs`, the frontend user's sudo grant taken back |
 
 Settings that are rpi-image-gen's defaults: hostname `arcade` (set here), locale `en_GB.UTF-8`,
 keyboard `gb`, time zone `Europe/London`, Wi-Fi country `00` (world). `user-data` changes the time
@@ -130,19 +130,34 @@ key as `IGconf_arcade_agent_deb` and `IGconf_arcade_keyring`; it copies the raw 
 `<out>/arcade-base-<version>.img`, where `<version>` is the release tag without its `v`. The
 workflow then runs the smoke check and compresses the image with xz.
 
-`.github/workflows/image.yml` is `workflow_call`ed by `pipeline.yml` with `version` (the release tag,
-with or without its `v`). It downloads `debs-agent` (exactly one `arcade-agent_*.deb`) and
-`apt-pubkey` (one dearmored `*.gpg`, else one ASCII-armored `*.asc` or `*.gpg`, which it dearmors)
-from the same run, or from the run `artifacts-run-id` names; by hand (`workflow_dispatch`) that id is
-required. It uploads the artifact `image`: `arcade-base-<version>.img.xz` and
-`arcade-base-<version>.img.xz.sha256`.
-
 Locally, without arm64, the checks are:
 
 ```bash
 python3 -m unittest discover -s image/tests       # imagecheck.py and the boot templates
 shellcheck image/*.sh image/files/*.sh
 ```
+
+## CI
+
+`.github/workflows/image.yml` is `workflow_call`ed by `pipeline.yml` in one of two modes, with
+`flavor` and `version` (the release tag, with or without its `v`):
+
+| Mode | Flavor | Agent package | Key baked in | Then |
+|---|---|---|---|---|
+| `build` | release | the run's `debs-agent` | the committed stable key, `release/keys/arcade-archive-keyring.asc` ([release.md#signing](release.md#signing)) | the smoke check with that key's fingerprint, `xz -T0 -6`, the artifact `image` (`arcade-base-<version>.img.xz` and its `.sha256`) |
+| `build` | preview | its cache entry, by exact key | a placeholder key whose private half is thrown away at once | the smoke check, `xz -T0 -1`, saved as a cache entry (the image, its `.sha256` and the smoke log); never uploaded |
+| `trust` | preview | | the run's own key, from `apt-pubkey-preview` | the cached image restored, [`trust-keyring.sh`](../image/trust-keyring.sh) writing the run's key over the placeholder in the root partition, the smoke check again; the summary prints its SHA-256 |
+
+A release's image needs only the agent package, not the repository job, since its key is committed.
+A preview's key is made by the job that signs ([release.md#signing](release.md#signing)), so its
+image is built and cached without it, and `trust` (after the repository job) makes it trust exactly
+its own run's key. The `build` job runs for a preview only when no entry holds an image of the same
+agent entry, tag, `image/` files, schema, runner, xz level, workflow and plan code
+([release.md#caches-and-proofs](release.md#caches-and-proofs)). By hand (`workflow_dispatch`) it
+builds a release image from the `debs-agent` of the run `artifacts-run-id` names.
+
+Debian and Raspberry Pi packages come from their live archives, so a cached preview image holds the
+archives of the day it was built; a release and the twice-weekly schedule always build afresh.
 
 ## What the smoke check proves
 
@@ -166,8 +181,13 @@ fails naming every rule the image breaks:
 - no account has a password (every `/etc/shadow` field is `*`, `!`, `!!` or `!*`; an empty field
   fails), there is no login account besides `arcade`, `arcade`'s home is `/home/arcade`, it has no
   sudo and no SSH keys, and root has no SSH keys;
-- the keyring is byte-for-byte this run's `apt-pubkey`; no apt source names arcade's repository; the
-  hostname is `arcade`.
+- the keyring is byte-for-byte the key it was given; no apt source names arcade's repository; the
+  hostname is `arcade`;
+- with a fourth argument, a fingerprint (`--expect-fingerprint`; a release passes the committed
+  stable key's, [release.md#signing](release.md#signing)): the keyring holds exactly that one
+  primary key, and no other file named `arcade*` sits in `/usr/share/keyrings`,
+  `/etc/apt/trusted.gpg.d` or `/etc/apt/keyrings`. `imagecheck.py fingerprints <keyring>` prints a
+  keyring's fingerprints as gpg does.
 
 Then, in a chroot of the image, it validates the boot templates' examples with the image's own
 tools: the `user-data` example with `cloud-init schema`, the `network-config` example with

@@ -1,37 +1,59 @@
-# The base image (L0): builds it with rpi-image-gen on arm64, checks what is in it, and uploads the
-# artifact `image` (arcade-base-<version>.img.xz and its .sha256). docs/image.md says what it holds,
-# what the smoke check proves and how to change it.
+# The base image (L0): built with rpi-image-gen on arm64 and smoke-checked; docs/image.md says what it
+# holds, what the smoke check proves, and how CI builds it (docs/image.md#ci).
 #
-# pipeline.yml calls it after the repository job, which made this run's `debs-agent` and
-# `apt-pubkey` artifacts (docs/architecture.md#releases). By hand, name a run that made them.
+#   mode build   a release: the committed stable key baked in, the smoke check expecting its
+#                fingerprint, xz -6, the artifact `image`. A preview: a key whose private half is
+#                thrown away baked in, xz -1, saved as a cache entry (the output `key`) and never
+#                uploaded. Needs only the agent package, not the repository.
+#   mode trust   a preview only: the cached image with this run's repository key written in, smoke
+#                checked again, so the image trusts exactly its own run's key.
+#
+# pipeline.yml calls both; by hand, name a run whose debs-agent artifact to use.
 name: image
 
 on:
   workflow_call:
     inputs:
+      mode:
+        description: "'build' or 'trust'"
+        type: string
+        required: true
+      flavor:
+        description: "'preview' or 'release' (docs/release.md#versions)"
+        type: string
+        required: true
       version:
-        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.12.34)
+        description: The release tag, with or without its leading v (v0.1.0, v0.1.0-pr.c0123456789ab)
         required: true
         type: string
-      artifacts-run-id:
-        description: The run whose debs-agent and apt-pubkey artifacts to use; empty for this run
-        required: false
+      agent-key:
+        description: The exact cache entry of the agent package (a preview); empty for the debs-agent artifact
         type: string
+        required: false
         default: ""
+      image-key:
+        description: (trust) The exact cache entry of the preview image
+        type: string
+        required: false
+        default: ""
+    outputs:
+      key:
+        description: The exact cache entry of a preview image (build)
+        value: ${{ jobs.build.outputs.key }}
   workflow_dispatch:
     inputs:
       version:
-        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.12.34)
+        description: The release tag, with or without its leading v (v0.1.0, v0.1.0-pr.c0123456789ab)
         required: true
         type: string
       artifacts-run-id:
-        description: The id of a pipeline run whose debs-agent and apt-pubkey artifacts to use
+        description: The id of a pipeline run whose debs-agent artifact to use
         required: true
         type: string
 
 permissions:
   contents: read
-  # Reading another run's artifacts (artifacts-run-id) needs it.
+  # Reading another run's artifacts (artifacts-run-id) and looking cache entries up need it.
   actions: read
 
 # Every run step fails where it fails, the left side of a pipe included.
@@ -40,12 +62,19 @@ defaults:
     shell: bash
 
 jobs:
-  image:
+  build:
     name: base image
+    if: inputs.mode == 'build' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
+    outputs:
+      key: ${{ steps.save.outputs.key }}
     env:
       RELEASE: ${{ inputs.version }}
+      # By hand an image is a release's: it bakes the stable key.
+      FLAVOR: ${{ inputs.flavor || 'release' }}
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -62,27 +91,49 @@ jobs:
             echo "OUT=$RUNNER_TEMP/out"
           } >> "$GITHUB_ENV"
 
-      - name: Download debs-agent
+      - if: inputs.agent-key != ''
+        id: agent
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-agent
+          key: ${{ inputs.agent-key }}
+      - if: inputs.agent-key == ''
+        name: Download debs-agent
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: debs-agent
-          path: ${{ env.ARTIFACTS }}/debs-agent
+          path: ${{ runner.temp }}/entry-agent
           run-id: ${{ inputs.artifacts-run-id || github.run_id }}
           github-token: ${{ inputs.artifacts-run-id != '' && github.token || '' }}
 
-      - name: Download apt-pubkey
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apt-pubkey
-          path: ${{ env.ARTIFACTS }}/apt-pubkey
-          run-id: ${{ inputs.artifacts-run-id || github.run_id }}
-          github-token: ${{ inputs.artifacts-run-id != '' && github.token || '' }}
-
-      - name: Pick the agent package and the public key
+      - name: Pick the agent package and the key
+        env:
+          AGENT_KEY: ${{ inputs.agent-key }}
+          MATCHED: ${{ steps.agent.outputs.cache-matched-key }}
         run: |
-          python3 -I image/imagecheck.py keyring "$ARTIFACTS/apt-pubkey" "$ARTIFACTS/arcade-archive-keyring.gpg"
+          if [ -n "$AGENT_KEY" ] && [ "$MATCHED" != "$AGENT_KEY" ]; then
+            echo "::error::entry $AGENT_KEY is gone: use Re-run all jobs"
+            exit 1
+          fi
+          mkdir -p "$ARTIFACTS"
+          if [ "$FLAVOR" = release ]; then
+            # The committed stable key, which signs every release (docs/release.md#signing).
+            mkdir -p "$ARTIFACTS/stable"
+            cp release/keys/arcade-archive-keyring.asc "$ARTIFACTS/stable/"
+            python3 -I image/imagecheck.py keyring "$ARTIFACTS/stable" "$ARTIFACTS/arcade-archive-keyring.gpg"
+            echo "EXPECT=$(python3 -I image/imagecheck.py fingerprints "$ARTIFACTS/arcade-archive-keyring.gpg")" >> "$GITHUB_ENV"
+          else
+            # A key nobody holds: the cached image trusts nothing until a run writes its own key in
+            # (mode trust; docs/image.md#ci).
+            home=$(mktemp -d)
+            GNUPGHOME=$home gpg --batch --quiet --passphrase '' --quick-gen-key "arcade unused preview placeholder" ed25519 sign never
+            GNUPGHOME=$home gpg --batch --export > "$ARTIFACTS/arcade-archive-keyring.gpg"
+            GNUPGHOME=$home gpgconf --kill all || true
+            rm -rf "$home"
+            echo "EXPECT=" >> "$GITHUB_ENV"
+          fi
           gpg --show-keys "$ARTIFACTS/arcade-archive-keyring.gpg"
-          deb=$(python3 -I image/imagecheck.py agent-deb "$ARTIFACTS/debs-agent")
+          deb=$(python3 -I image/imagecheck.py agent-deb "$RUNNER_TEMP/entry-agent")
           dpkg-deb --field "$deb" Package Version Architecture Depends
           echo "AGENT_DEB=$deb" >> "$GITHUB_ENV"
 
@@ -100,15 +151,20 @@ jobs:
           PLAIN: ${{ steps.version.outputs.plain }}
         run: |
           sudo apt-get install -y --no-install-recommends mtools
-          sudo image/inspect.sh "$OUT/arcade-base-$PLAIN.img" "$ARTIFACTS/arcade-archive-keyring.gpg" "$RELEASE"
+          # shellcheck disable=SC2086 # EXPECT is one fingerprint or nothing
+          sudo image/inspect.sh "$OUT/arcade-base-$PLAIN.img" "$ARTIFACTS/arcade-archive-keyring.gpg" "$RELEASE" $EXPECT \
+            2>&1 | tee "$RUNNER_TEMP/smoke.log"
 
       - name: Compress and checksum
         env:
           PLAIN: ${{ steps.version.outputs.plain }}
         run: |
           cd "$OUT"
-          xz -T0 -6 "arcade-base-$PLAIN.img"
+          # A release is downloaded by people: smaller. A preview is only cached: faster.
+          if [ "$FLAVOR" = release ]; then level=-6; else level=-1; fi
+          xz -T0 "$level" "arcade-base-$PLAIN.img"
           sha256sum "arcade-base-$PLAIN.img.xz" > "arcade-base-$PLAIN.img.xz.sha256"
+          cp "$RUNNER_TEMP/smoke.log" smoke.log
           ls -l
           {
             echo "### Base image $RELEASE"
@@ -118,7 +174,8 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: env.FLAVOR == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image
           path: |
@@ -127,3 +184,68 @@ jobs:
           if-no-files-found: error
           # xz already compressed it.
           compression-level: 0
+
+      # A preview's image, after its smoke check passed (docs/release.md#caches-and-proofs).
+      - id: key
+        if: env.FLAVOR == 'preview'
+        env:
+          AGENT_KEY: ${{ inputs.agent-key }}
+        run: |
+          [ -n "$AGENT_KEY" ] || { echo "::error::a preview image is cached by its agent entry, and none was given"; exit 1; }
+          echo "prefix=$(python3 -I release/ci-plan.py key image-preview --entry "$AGENT_KEY" --tag "$RELEASE")" >> "$GITHUB_OUTPUT"
+      - if: env.FLAVOR == 'preview'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out
+          key: ${{ steps.key.outputs.prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - id: save
+        if: env.FLAVOR == 'preview'
+        env:
+          PREFIX: ${{ steps.key.outputs.prefix }}
+        run: |
+          key="$PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(python3 -I release/ci-plan.py lookup --exact "$key")" = "$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+  trust:
+    name: base image, this run's key
+    if: inputs.mode == 'trust'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      RELEASE: ${{ inputs.version }}
+      KEY: ${{ inputs.image-key }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out
+          key: ${{ inputs.image-key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apt-pubkey-preview
+          path: ${{ runner.temp }}/apt-pubkey
+      - name: Write this run's key in, and check the image again
+        env:
+          MATCHED: ${{ steps.image.outputs.cache-matched-key }}
+        run: |
+          [ "$MATCHED" = "$KEY" ] || { echo "::error::entry $KEY is gone: use Re-run all jobs"; exit 1; }
+          plain=$(python3 -I image/imagecheck.py version "$RELEASE" --field plain)
+          python3 -I image/imagecheck.py keyring "$RUNNER_TEMP/apt-pubkey" "$RUNNER_TEMP/run-key.gpg"
+          cd "$RUNNER_TEMP/out"
+          sha256sum -c "arcade-base-$plain.img.xz.sha256"
+          xz -T0 -d "arcade-base-$plain.img.xz"
+          sudo apt-get install -y --no-install-recommends mtools
+          sudo "$GITHUB_WORKSPACE/image/trust-keyring.sh" "arcade-base-$plain.img" "$RUNNER_TEMP/run-key.gpg"
+          sudo "$GITHUB_WORKSPACE/image/inspect.sh" "arcade-base-$plain.img" "$RUNNER_TEMP/run-key.gpg" "$RELEASE"
+          {
+            echo "### Base image $RELEASE, trusting this run's key"
+            echo "from cache key \`$KEY\`"
+            echo '```'
+            gpg --show-keys "$RUNNER_TEMP/run-key.gpg"
+            sha256sum "arcade-base-$plain.img"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
