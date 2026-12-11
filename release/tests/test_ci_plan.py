@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 RELEASE = Path(__file__).resolve().parent.parent
@@ -228,8 +231,7 @@ class FetchReleasedTest(unittest.TestCase):
             {"tag_name": "v0.2.0", "published_at": "2026-12-09"},
             {"tag_name": "v0.3.0", "draft": True, "published_at": None},
         ]
-        self.assertEqual(fetch_mod.release_tags(listing, 3), ["v0.2.0", "v0.1.0"])
-        self.assertEqual(fetch_mod.release_tags(listing, 1), ["v0.2.0"])
+        self.assertEqual(fetch_mod.release_tags(listing), ["v0.2.0", "v0.1.0"])
 
     def test_signed_hash_and_package(self) -> None:
         self.assertEqual(fetch_mod.signed_sha256(self.RELEASE_TEXT, "Packages"), "abc")
@@ -238,6 +240,84 @@ class FetchReleasedTest(unittest.TestCase):
         found = fetch_mod.find_package(self.PACKAGES, "arcade-lr-fceumm", "1.2.3+arcade2")
         self.assertEqual(found["SHA256"], "11")
         self.assertIsNone(fetch_mod.find_package(self.PACKAGES, "arcade-lr-fceumm", "1.2.3+arcade3"))
+
+    def fake_releases(self, packages_by_tag: dict[str, str], debs: dict[str, bytes] | None = None):
+        """A getter serving a listing, each release's InRelease and Packages, and .debs by file name."""
+        listing = [{"tag_name": tag, "published_at": f"2026-12-{i + 1:02d}"} for i, tag in enumerate(packages_by_tag)]
+        def getter(url: str, token: str) -> bytes:
+            if url.startswith("https://api.github.com/"):
+                return json.dumps(listing).encode()
+            tag, name = url.split("/download/")[1].split("/")
+            if name == "InRelease":
+                sha = hashlib.sha256(packages_by_tag[tag].encode()).hexdigest()
+                return f"SHA256:\n {sha} 1 Packages\n".encode()
+            if name == "Packages":
+                return packages_by_tag[tag].encode()
+            return (debs or {})[name]
+        return getter
+
+    def setUp(self) -> None:
+        # The signature check is test_only_the_stable_key_verifies's; here InRelease is taken as signed.
+        original = self.real_verified_release = fetch_mod.verified_release
+        fetch_mod.verified_release = lambda inrelease, key: inrelease.decode()
+        self.addCleanup(setattr, fetch_mod, "verified_release", original)
+
+    @staticmethod
+    def stanza(package: str, version: str, data: bytes, filename: str = "p.deb") -> str:
+        return (f"Package: {package}\nVersion: {version}\nArchitecture: arm64\nFilename: {filename}\n"
+                f"SHA256: {hashlib.sha256(data).hexdigest()}\n")
+
+    def test_fetch_takes_the_newest_release_that_lists_the_version(self) -> None:
+        getter = self.fake_releases({"v0.1.0": self.stanza("arcade-x", "1+arcade1", b"old", "old.deb"),
+                                     "v0.2.0": self.stanza("arcade-x", "1+arcade2", b"new", "new.deb")},
+                                    {"old.deb": b"old", "new.deb": b"new"})
+        with tempfile.TemporaryDirectory() as out:
+            path, tag = fetch_mod.fetch("o/r", "arcade-x", "1+arcade1", Path(out), getter=getter)
+            self.assertEqual((path.read_bytes(), tag), (b"old", "v0.1.0"))
+            self.assertIsNone(fetch_mod.fetch("o/r", "arcade-x", "1+arcade3", Path(out), getter=getter))
+
+    def test_fetch_refuses_bytes_that_differ_from_packages(self) -> None:
+        getter = self.fake_releases({"v0.1.0": self.stanza("arcade-x", "1+arcade1", b"signed")}, {"p.deb": b"other"})
+        with tempfile.TemporaryDirectory() as out, self.assertRaises(fetch_mod.VerifyError):
+            fetch_mod.fetch("o/r", "arcade-x", "1+arcade1", Path(out), getter=getter)
+
+    def test_check_names_a_released_version_with_other_bytes(self) -> None:
+        getter = self.fake_releases({"v0.1.0": self.stanza("arcade-x", "1+arcade1", b"released")})
+        released = fetch_mod.released_hashes("o/r", getter=getter)
+        same = hashlib.sha256(b"released").hexdigest()
+        lines = fetch_mod.check([("arcade-x", "1+arcade1", same), ("arcade-x", "1+arcade2", "ff"),
+                                 ("arcade-y", "1+arcade1", "ee")], released)
+        self.assertEqual(lines, ["arcade-x 1+arcade1: the bytes of v0.1.0", "arcade-x 1+arcade2: in no release",
+                                 "arcade-y 1+arcade1: in no release"])
+        lines = fetch_mod.check([("arcade-x", "1+arcade1", "ff")], released)
+        self.assertTrue(lines[0].startswith("DIFFERS arcade-x 1+arcade1"))
+
+    def test_two_releases_that_disagree_fail(self) -> None:
+        getter = self.fake_releases({"v0.1.0": self.stanza("arcade-x", "1+arcade1", b"a"),
+                                     "v0.2.0": self.stanza("arcade-x", "1+arcade1", b"b")})
+        with self.assertRaises(fetch_mod.VerifyError):
+            fetch_mod.released_hashes("o/r", getter=getter)
+
+    def test_transport_failures_are_retried_and_never_a_miss(self) -> None:
+        calls: list[str] = []
+        def flaky(request, timeout):
+            calls.append(request.full_url)
+            if len(calls) < 3:
+                raise urllib.error.HTTPError(request.full_url, 502, "Bad Gateway", {}, None)
+            return io.BytesIO(b"body")
+        original = urllib.request.urlopen
+        urllib.request.urlopen = flaky
+        self.addCleanup(setattr, urllib.request, "urlopen", original)
+        self.assertEqual(fetch_mod.get("https://example.invalid/x", sleep=lambda s: None), b"body")
+        calls.clear()
+        urllib.request.urlopen = lambda request, timeout: (_ for _ in ()).throw(urllib.error.URLError("reset"))
+        with self.assertRaises(fetch_mod.TransportError):
+            fetch_mod.get("https://example.invalid/x", sleep=lambda s: None)
+        # A published release missing an index file is a release that does not verify.
+        urllib.request.urlopen = lambda request, timeout: (_ for _ in ()).throw(
+            urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None))
+        with self.assertRaises(fetch_mod.VerifyError):
+            fetch_mod.get("https://example.invalid/x", sleep=lambda s: None)
 
     def test_only_the_stable_key_verifies(self) -> None:
         # A clear-signed file made with any other key fails verification against the committed key.
@@ -249,7 +329,7 @@ class FetchReleasedTest(unittest.TestCase):
                                     capture_output=True, env=env).stdout
             subprocess.run(["gpgconf", "--kill", "all"], env=env, check=False)
         with self.assertRaises(fetch_mod.VerifyError):
-            fetch_mod.verified_release(signed, fetch_mod.STABLE_KEY)
+            self.real_verified_release(signed, fetch_mod.STABLE_KEY)
 
 
 if __name__ == "__main__":

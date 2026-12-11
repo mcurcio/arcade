@@ -96,11 +96,12 @@ whole set of the current matrix in the cache ([the set and its index](#the-set-a
 the modules no cached set holds are in `emulators.yml`'s build matrix, one job per module on
 `ubuntu-24.04-arm` (`fail-fast: false`); with every module in a cached set, no build job runs.
 
-1. Restore `out/` from the module's own cache entry, the exact key the plan found under the module's
-   key (`emulators-v1-<module>-<RetroPie-Setup commit>-<version>-<inputs>`, from `pins.py matrix`;
-   the job checks `cache-matched-key`); on a hit, skip to 4.
-2. Else take the package from a published release, verified
-   ([below](#from-a-published-release)); on a hit, skip to 4.
+1. Take the package from a published release, verified ([below](#from-a-published-release)); on a
+   hit, skip to 4. This comes first, ahead of any cache entry, and a release that cannot be read or
+   does not verify fails the job: it is never a reason to build.
+2. Else restore `out/` from the module's own cache entry, the exact key the plan found under the
+   module's key (`emulators-v1-<module>-<RetroPie-Setup commit>-<version>-<inputs>`, from
+   `pins.py matrix`; the job checks `cache-matched-key`); on a hit, skip to 4.
 3. Else, in a `debian:trixie` container, [`container.sh`](#the-build-container), then
    `build-module.sh <module> out`:
    - fetch RetroPie-Setup at its pin and write the module pins into its scriptmodules;
@@ -116,7 +117,10 @@ the modules no cached set holds are in `emulators.yml`'s build matrix, one job p
      `dh_shlibdeps` computes the library dependencies against Raspberry Pi OS's packages.
 4. Check the `.deb`'s name and version. A package that was built or fetched is saved to the cache
    under the module's key with the run's id and attempt appended (`<key>-<run id>-<attempt>`): a run
-   cancelled while saving then reserves only its own key, which no later run asks for.
+   cancelled while saving then reserves only its own key, which no later run asks for. Only a push
+   or a pull request saves. `main`'s pushes queue in one concurrency group, so no two runs in
+   `main`'s scope build one version side by side; the schedule and a run by hand, which have a group
+   of their own, keep what they built in their artifacts only.
 5. Upload `emu-<module>` (seven days); the job summary says whether it came from the cache, a
    release or a build, with its SHA-256.
 
@@ -127,16 +131,36 @@ suffix are still found under their bare key.
 
 ### From a published release
 
-A released version is canonical: [`release/fetch-released-deb.py`](../release/fetch-released-deb.py)
-looks through the newest three published `vX.Y.Z` releases for one whose apt repository lists the
-module's package at exactly its version. It verifies that release's `InRelease` with the committed
-stable key ([release.md#signing](release.md#signing)) through `gpgv`, `Packages` against the signed
-SHA-256 and the `.deb` against `Packages`, and only then uses it. These are bytes `main` itself built,
-signed and published, so a pull request and `main` may both take them. A version once released
-therefore never gets a second build, even after its cache entry is evicted, and a cold cache
-rebuilds only versions no release holds. Anything that fails to verify is never used: the job builds
-instead and warns. The script lives in `release/`, not `emulators/tools`, which is an input of every
-module.
+A released version is canonical: once a release has published a package at a version, no other
+bytes ever ship under that version. [`release/fetch-released-deb.py`](../release/fetch-released-deb.py)
+reads every published `vX.Y.Z` release, newest first, verifying each one's `InRelease` with the
+committed stable key ([release.md#signing](release.md#signing)) through `gpgv` and its `Packages`
+against the signed SHA-256. It holds the rule in two places:
+
+- **`fetch`, in the build job**, takes the module's package at exactly its version from the newest
+  release that lists it, checked against `Packages`. These are bytes `main` itself built, signed and
+  published, so a pull request and `main` may both take them, and they win over a cache entry of the
+  same key. A version once released therefore never gets a second build, even after its cache entry
+  is evicted, and a cold cache rebuilds only versions no release holds.
+- **`check`, in `repo`**, compares every emulator `.deb` the run assembles, whichever way it came (a
+  cached set skips the build job altogether), with the SHA-256 that a release's signed `Packages`
+  lists for the same package and version; two releases that list one version with different bytes
+  fail it too. On a release a difference fails the job, so it is never published; on a preview it is
+  a warning that the next release would fail. The job summary lists each package as "the bytes of
+  `<tag>`", "in no release" or `DIFFERS`.
+
+Either fails the job, and is never treated as a miss, when GitHub cannot be reached after five
+tries (timeouts, resets, 408, 429 and 5xx are retried with backoff) or when a release does not
+verify (a missing index file counts): not knowing whether a release holds a version is no licence to
+build it. Re-run the job.
+
+A difference should not arise, since the release's bytes come first and only `main`'s queued pushes
+save entries in its scope. If one does, the summary names the package: delete the module entries
+(`emulators-v1-<module>-...`) and the set entries (`emulators-set-v1-...`) that hold it, in the
+repository's Actions caches, and re-run; the plan then misses the set and the build job fetches the
+released bytes.
+
+The script lives in `release/`, not `emulators/tools`, which is an input of every module.
 
 ### The set and its index
 
@@ -147,6 +171,8 @@ artifact `emulators-set`. When every module of the matrix is in it, required and
 saves it as the set entry `emulators-set-v1-<h(sorted module keys)>` and then the index
 `emulators-set-index-v1-<exact set entry key>`, which holds the module key list. An incomplete set (an
 optional module failed) is never saved, so one set key never names two contents, and earns no proof.
+As module entries are, a set and its index are saved only by a push or a pull request
+([above](#how-a-module-is-built)).
 
 On a miss of the exact set, `plan` takes the newest index whose set entry still exists, restores it
 (a few bytes) and builds only the modules the indexed set lacks. Keys and their formulas:

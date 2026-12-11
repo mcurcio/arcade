@@ -10,7 +10,7 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 | `.github/workflows/pipeline.yml` | The pipeline: plan, the parts' workflows, repository, image, publish, verify, the warm leg ([the pipeline](#the-pipeline)) |
 | `.github/workflows/repo.yml` | The apt repository job, reusable: assemble, sign, verify, apt check, install check |
 | `release/ci-plan.py` | Every cache key and lookup; the plan of a run ([caches and proofs](#caches-and-proofs)) |
-| `release/fetch-released-deb.py` | An emulator package from a published release, verified ([emulators](emulators.md#from-a-published-release)) |
+| `release/fetch-released-deb.py` | An emulator package from a published release, verified, and the check that no released version ships with other bytes ([emulators](emulators.md#from-a-published-release)) |
 | `release/version.py` | A release tag and its Debian version, as `key=value` lines for `$GITHUB_OUTPUT` |
 | `release/assemble-repo.sh` | The flat apt repository from every `.deb` it is given |
 | `release/sign-repo.sh` | `InRelease` and `Release.gpg`, and the public key in both forms |
@@ -38,7 +38,7 @@ covers is skipped ([caches and proofs](#caches-and-proofs);
 | `checks` | | `checks.yml` | always | Lint (the schema, docs links, actionlint, shellcheck), [the kernel pin](platform.md#the-kernel-pin) and every part's unit tests, once per push |
 | `agent`, `platform` | `plan` | their workflows | a release; a preview no entry holds (for `platform`, or whose install check no proof covers) | Build their packages in the [frozen toolchain](#reproducible-bytes); a preview saves them as a cache entry, a release uploads `debs-agent`, `debs-platform` |
 | `emulators` | `plan` | its workflow | always (its jobs gate themselves) | Restores, fetches from a release or builds the modules no cached set holds, collects the set, runs its install test unless a proof covers it ([emulators](emulators.md#how-a-module-is-built)) |
-| `repo` | `plan`, `agent`, `platform`, `emulators` | `repo.yml` | always | [Assembles](#the-apt-repository) every package, [signs](#signing) and verifies it; has apt read it over HTTP and [installs it as a cabinet does](#the-install-check), unless a preview's proof covers exactly these packages; uploads `apt-pubkey` (a preview: `apt-pubkey-preview`) and, for a release, `apt-repo` |
+| `repo` | `plan`, `agent`, `platform`, `emulators` | `repo.yml` | always | Checks every emulator version a release published against the released bytes ([emulators](emulators.md#from-a-published-release)); [assembles](#the-apt-repository) every package, [signs](#signing) and verifies it; has apt read it over HTTP and [installs it as a cabinet does](#the-install-check), unless a preview's proof covers exactly these packages; uploads `apt-pubkey` (a preview: `apt-pubkey-preview`) and, for a release, `apt-repo` |
 | `image` | `plan`, `agent` | `image.yml` | a release; a preview no entry holds | Builds and smoke-checks the base image: a release with the committed stable key (uploads `image`), a preview with a placeholder key, saved as a cache entry ([image](image.md#ci)) |
 | `image-trust` | `plan`, `image`, `repo` | `image.yml` | a preview | Writes the run's key into the cached preview image and smoke-checks it again, so the image trusts exactly its own run's key |
 | `publish` | `plan`, `checks`, `repo`, `image`, `emulators` | ubuntu-24.04 | a release on `main` | Checks that the tag is `vX.Y.Z`, then [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets; never while a check fails |
@@ -121,8 +121,8 @@ all jobs", which plans afresh.
 | tools container | `tools-v1-arm64-<SHA-256 of release/tools.Dockerfile, 16 digits>` | `docker save \| zstd` of the [frozen toolchain](#reproducible-bytes) | the first `agent` or `platform` job that builds it | `agent`, `platform` |
 | agent | `debs-agent-v1-<tag>-<build id>` | the agent `.deb` | `agent`, on a preview | `repo`, `image` |
 | platform | `debs-platform-v1-<tag>-<build id>` | the three platform `.deb`s | `platform`, on a preview | `platform` (install only), `repo` |
-| emulator module | `emulators-v1-<module>-<RetroPie commit, 12>-<version>-<inputs>` | `out/*.deb` | a module's build job, built or fetched ([emulators](emulators.md#how-a-module-is-built)) | the build job |
-| emulator set | `emulators-set-v1-<h(sorted module keys)>` | `<module key>/*.deb` for every module | `collect`, only when every module of the matrix is in it | `install-test`, `repo` |
+| emulator module | `emulators-v1-<module>-<RetroPie commit, 12>-<version>-<inputs>` | `out/*.deb` | a module's build job, built or fetched, on a push or a pull request ([emulators](emulators.md#how-a-module-is-built)) | the build job |
+| emulator set | `emulators-set-v1-<h(sorted module keys)>` | `<module key>/*.deb` for every module | `collect`, only when every module of the matrix is in it, on a push or a pull request | `install-test`, `repo` |
 | set index | `emulators-set-index-v1-<exact set entry key>` | the set's module keys | `collect`, after the set | `plan` ([the set and its index](emulators.md#the-set-and-its-index)) |
 | platform install proof | `proof-v1-platform-install-<h(platform entry, packages/install-check.sh, TRIXIE, platform.yml, ci-plan.py)>` | the log tail | `platform` | `plan` |
 | emulator install proof | `proof-v1-emulators-install-<h(set entry, emulators/build, emulators/tools and modules.json without tests, TRIXIE, emulators.yml, ci-plan.py)>` | the log tail | `install-test` | `plan` |
@@ -371,8 +371,10 @@ ephemeral key, with a given key, and refusing a release's wrong or empty key) an
 index, a missing package and the wrong key each fail. They also hold the build id to its inputs
 (a shipped file it ignores fails), run `ci-plan.py`'s plan against a fake cache API (an unchanged
 preview proven, a release reading no proof, another scope's entry never taken, a proof of other
-entries no proof) and `fetch-released-deb.py`'s parsing and its refusal of any key but the stable
-one. A missing tool fails the tests, naming it. `checks.yml` runs them as the `release` step of its
+entries no proof) and `fetch-released-deb.py` against fake releases: its parsing, its refusal of any
+key but the stable one, the newest release that lists a version winning, a `.deb` or a pair of
+releases that disagree with `Packages` failing, and a transport error retried and never taken for a
+miss. A missing tool fails the tests, naming it. `checks.yml` runs them as the `release` step of its
 `unit` job.
 
 What only CI proves: the parts' real packages in one repository, the image, the upload to GitHub,

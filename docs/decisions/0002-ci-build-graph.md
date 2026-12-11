@@ -100,8 +100,13 @@ different bytes, which the next release would publish.
     it no longer waits for `repo`; `sign-repo.sh --expect-fingerprint`, the image's smoke check and
     `verify` hold the secret and the committed key together. A warm leg then saves the same packages
     as `main`'s previews for the next pull requests, and fails if a rebuild differs.
-11. **A released emulator version is canonical.** A module whose version a published release holds
-    is fetched from it and verified with the committed stable key, never built again
+11. **A released emulator version is canonical, as a gate.** A module whose version a published
+    release holds is fetched from it and verified with the committed stable key, ahead of any cache
+    entry, never built again; and `repo` fails a release in which any emulator version a release
+    published has other bytes, whichever path (a cached set included) brought them. Not knowing
+    (GitHub unreachable, a release that does not verify) fails the job rather than build. Only
+    `main`'s queued pushes save emulator entries in its scope, so a schedule beside a release cannot
+    plant a second build of a new version
     ([emulators.md#from-a-published-release](../emulators.md#from-a-published-release)). This is
     round one's planned second phase, promoted: it ends "an evicted entry is rebuilt under the same
     version with different bytes".

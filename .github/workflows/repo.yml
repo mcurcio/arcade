@@ -117,6 +117,24 @@ jobs:
           done
           { echo '### packages'; echo '```'; (cd "$RUNNER_TEMP" && find entry-agent entry-platform emulators-set -name '*.deb' -exec sha256sum {} + | sort -k2); echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # Whatever path the set took (a cached set, this run's builds), no emulator version a release
+      # published ships with other bytes: a release fails on it, a preview warns that the next
+      # release would (docs/emulators.md#from-a-published-release).
+      - name: Released emulator versions are the released bytes
+        run: |
+          rc=0
+          python3 -I release/fetch-released-deb.py check "$RUNNER_TEMP/emulators-set" | tee "$RUNNER_TEMP/canonical" || rc=$?
+          { echo '### emulator versions against the published releases'; echo '```'; cat "$RUNNER_TEMP/canonical"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          case $rc in
+            0) ;;
+            1) if [ "$FLAVOR" = release ]; then
+                 echo "::error::a version a release published has other bytes here (DIFFERS, above): docs/emulators.md#from-a-published-release says how to clear it"
+                 exit 1
+               fi
+               echo "::warning::a version a release published has other bytes here (DIFFERS, above): the next release would fail on it" ;;
+            *) echo "::error::cannot check the emulator versions against the published releases (exit $rc, above): re-run the job"
+               exit 1 ;;
+          esac
       - name: Assemble
         run: release/assemble-repo.sh "$DEBIAN" "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/entry-agent" "$RUNNER_TEMP/entry-platform" "$RUNNER_TEMP/emulators-set"
       - name: Sign
