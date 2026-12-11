@@ -188,7 +188,9 @@ package at its listed version, `arcade-agent` at the release's version included.
 the `arcade` metapackage names an `arcade-*` package at an exact version the release does not hold
 (the emulator packages carry their own versions: [the metapackage](platform.md#arcade)), since no
 cabinet could then install the release. The `repo` job runs
-it against a local HTTP server, the `verify` job against the published release.
+it against a local HTTP server, the `verify` job against the published release. For an `https://`
+URL it first installs `ca-certificates` from Debian, which the cabinet's OS has and the container
+image lacks; apt cannot reach an `https://` server without it.
 
 ## Testing
 

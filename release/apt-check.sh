@@ -9,6 +9,18 @@ set -euo pipefail
 [ "$#" -eq 3 ] || { echo "usage: $0 <release URL> <keyring> <version>" >&2; exit 2; }
 base=$1 keyring=$2 version=$3
 
+# The cabinet's OS has ca-certificates (image/layer/arcade-os.yaml); the debian:trixie image does not,
+# and without it apt cannot verify an https:// server at all. Install it from Debian first, while
+# Debian is still a source.
+case "$base" in
+https://*)
+	if [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+		apt-get update -q -o Acquire::Retries=5
+		DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ca-certificates
+	fi
+	;;
+esac
+
 rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
 cat >/etc/apt/sources.list.d/arcade.sources <<SOURCE
 Types: deb
