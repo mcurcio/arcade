@@ -1,0 +1,13 @@
+{
+  "description": "Mega Drive six-button pad through Genesis Plus GX (RetroPad Y B A = A B C, L X R = X Y Z): X Y Z on the top row, A B C on the bottom row.",
+  "buttons": {
+    "l": "p1.b1",
+    "x": "p1.b2",
+    "r": "p1.b3",
+    "y": "p1.b4",
+    "b": "p1.b5",
+    "a": "p1.b6",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

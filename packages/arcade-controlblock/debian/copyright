@@ -1,0 +1,64 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: ControlBlockService2
+Upstream-Contact: Florian Müller (petrockblock.com)
+Source: https://github.com/petrockblog/ControlBlockService2
+Comment: Built from commit 1a6337fec86932197567a1449946812165532ccd with its submodules fmt
+ (123e7f7fc33381a07a9d4d28ea2006f5132c503d) and plog (f4c22b03d5d3aa753cca8e716636ac4eb29b0917),
+ and against Debian's libjsoncpp instead of its bundled jsoncpp. ControlBlockService2's licence
+ allows use and redistribution for non-commercial purposes only.
+
+Files: upstream/*
+Copyright: 2017 Florian Müller (contact@petrockblock.com)
+License: ControlBlockService2
+ Permission to use, copy, modify and distribute the program in both binary and
+ source form, for non-commercial purposes, is hereby granted without fee,
+ providing that this license information and copyright notice appear with
+ all copies and any derived work.
+ .
+ This software is provided 'as-is', without any express or implied
+ warranty. In no event shall the authors be held liable for any damages
+ arising from the use of this software.
+ .
+ This program is freeware for PERSONAL USE only. Commercial users must
+ seek permission of the copyright holders first. Commercial use includes
+ charging money for the program or software derived from the program.
+ .
+ The copyright holders request that bug fixes and improvements to the code
+ should be forwarded to them so everyone can benefit from the modifications
+ in future versions.
+
+Files: upstream/src/lib/fmt/*
+Copyright: 2012-present Victor Zverovich
+License: Expat
+
+Files: upstream/src/lib/plog/*
+Copyright: 2016 Sergey Podobry
+License: MPL-2.0
+ On Debian systems, the complete text of the Mozilla Public License 2.0 can be
+ found in /usr/share/common-licenses/MPL-2.0.
+
+Files: debian/* arcade.txt controlblockconfig.cfg controlblockswitchoff.sh power-off.sh kernel.pref
+ modules-load.conf fetch-upstream.sh systemd/*
+Copyright: 2026 arcade contributors
+License: GPL-3
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in /usr/share/common-licenses/GPL-3.
+
+License: Expat
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.

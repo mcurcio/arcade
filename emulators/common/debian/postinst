@@ -1,0 +1,14 @@
+#!/bin/sh
+# Put the installed emulator packages' configuration in place: on this package's own configure,
+# and whenever a package adds or removes files under /usr/share/arcade-retropie/fragments (debian/triggers).
+set -e
+
+case "$1" in
+	configure|triggered)
+		arcade-retropie-config apply
+		;;
+esac
+
+#DEBHELPER#
+
+exit 0

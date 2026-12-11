@@ -1,0 +1,74 @@
+{
+  "controlblock": {
+    "device": {
+      "name": "ControlBlock Arcade Gamepad",
+      "bus": 3,
+      "vendor": 1,
+      "product": 1,
+      "version": 4
+    },
+    "pins": {
+      "b1": {"evdev": "BTN_A", "retropad": "a", "button": 0},
+      "b2": {"evdev": "BTN_B", "retropad": "b", "button": 1},
+      "b3": {"evdev": "BTN_C", "retropad": "x", "button": 2},
+      "b4": {"evdev": "BTN_X", "retropad": "y", "button": 3},
+      "b5": {"evdev": "BTN_Y", "retropad": "l", "button": 4},
+      "b6": {"evdev": "BTN_Z", "retropad": "r", "button": 5},
+      "b7": {"evdev": "BTN_TL", "retropad": "l2", "button": 6},
+      "b8": {"evdev": "BTN_TR", "retropad": "r2", "button": 7},
+      "coin": {"evdev": "BTN_SELECT", "retropad": "select", "button": 10},
+      "start": {"evdev": "BTN_START", "retropad": "start", "button": 11},
+      "up": {"evdev": "ABS_Y-", "retropad": "up", "axis": "-1"},
+      "down": {"evdev": "ABS_Y+", "retropad": "down", "axis": "+1"},
+      "left": {"evdev": "ABS_X-", "retropad": "left", "axis": "-0"},
+      "right": {"evdev": "ABS_X+", "retropad": "right", "axis": "+0"}
+    },
+    "players": {"cb1.p1": 1, "cb1.p2": 2, "cb2.p1": 3, "cb2.p2": 4}
+  },
+  "wiring": {
+    "cb1.p1.up": "p1.up", "cb1.p1.down": "p1.down", "cb1.p1.left": "p1.left", "cb1.p1.right": "p1.right",
+    "cb1.p1.b1": "p1.b1", "cb1.p1.b2": "p1.b2", "cb1.p1.b3": "p1.b3", "cb1.p1.b4": "p1.b4",
+    "cb1.p1.b5": "p1.b5", "cb1.p1.b6": "p1.b6", "cb1.p1.b7": "p1.b7", "cb1.p1.b8": "p1.b8",
+    "cb1.p1.start": "p1.start", "cb1.p1.coin": "p1.coin",
+    "cb1.p2.up": "p2.up", "cb1.p2.down": "p2.down", "cb1.p2.left": "p2.left", "cb1.p2.right": "p2.right",
+    "cb1.p2.b1": "p2.b1", "cb1.p2.b2": "p2.b2", "cb1.p2.b3": "p2.b3", "cb1.p2.b4": "p2.b4",
+    "cb1.p2.b5": "p2.b5", "cb1.p2.b6": "p2.b6", "cb1.p2.b7": "p2.b7", "cb1.p2.b8": "p2.b8",
+    "cb1.p2.start": "p2.start", "cb1.p2.coin": "p2.coin"
+  },
+  "hotkeys": {
+    "enable": "p1.coin",
+    "exit": "p1.start",
+    "menu": "p1.b3",
+    "reset": "p1.b2",
+    "save-state": "p1.b6",
+    "load-state": "p1.b5",
+    "state-slot-next": "p1.right",
+    "state-slot-prev": "p1.left"
+  },
+  "layouts": {
+    "arcade": "arcade",
+    "nes": "nes",
+    "snes": "snes",
+    "megadrive": "megadrive",
+    "gb": "gb",
+    "gba": "gba",
+    "psx": "psx",
+    "pcengine": "pcengine",
+    "atari2600": "atari2600",
+    "n64": "n64"
+  },
+  "shaders": {
+    "arcade": "crt-pi",
+    "nes": "crt-pi",
+    "snes": "crt-pi",
+    "megadrive": "crt-pi",
+    "gb": "lcd3x",
+    "gba": "lcd3x",
+    "psx": "crt-pi",
+    "pcengine": "crt-pi",
+    "atari2600": "crt-pi",
+    "n64": "crt-pi"
+  },
+  "theme": "carbon-2021",
+  "updates": {"window": "03:00-05:00"}
+}

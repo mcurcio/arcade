@@ -1,0 +1,93 @@
+# The platform packages: arcade-controlblock (arm64), arcade-defaults and arcade (all), built in
+# Debian trixie on an arm64 runner, installed in a fresh trixie container, and uploaded as the
+# artifact `debs-platform` (docs/platform.md#ci). Called by pipeline.yml with the release's Debian
+# version; runnable by hand.
+name: platform
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Debian version of the packages (docs/profile.md#release-tags-and-package-versions)
+        type: string
+        required: false
+        default: 0.0.0~dev
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Debian version of the packages (docs/profile.md#release-tags-and-package-versions)
+        type: string
+        required: false
+        default: 0.0.0~dev
+
+permissions:
+  contents: read
+
+env:
+  # The cabinet runs Raspberry Pi OS trixie, which is Debian trixie plus Raspberry Pi's archive: the
+  # driver is built and installed against Debian trixie's libraries, not the runner's Ubuntu ones.
+  TRIXIE: debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+
+jobs:
+  test:
+    name: unit tests and kernel pin
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: python3 -I -m unittest discover -s packages/tests -v
+      # Fails if the pinned kernel left Raspberry Pi's archive; warns when a newer one is there.
+      - run: python3 -I packages/arcade-controlblock/check-kernel-pin.py
+
+  debs:
+    name: platform .debs
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 1
+      - name: Build in Debian trixie (arm64)
+        env:
+          VERSION: ${{ inputs.version || '0.0.0~dev' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/debs"
+          docker run --rm -e VERSION -e ARCADE_SKIP_TESTS=1 -e OWNER="$(id -u):$(id -g)" \
+            -v "$PWD:/src" -v "$RUNNER_TEMP/debs:/out" -w /src "$TRIXIE" sh -euc '
+              apt-get update -q
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+                build-essential debhelper dpkg-dev python3 git ca-certificates cmake libgpiod-dev libjsoncpp-dev lintian
+              git config --global --add safe.directory /src
+              for package in arcade-defaults arcade arcade-controlblock; do
+                packages/build-deb.sh "$package" "$VERSION" /out
+              done
+              lintian --fail-on error --tag-display-limit 0 /out/*.deb
+              chown -R "$OWNER" /out'
+      - name: Check the packages
+        env:
+          VERSION: ${{ inputs.version || '0.0.0~dev' }}
+        run: |
+          cd "$RUNNER_TEMP/debs"
+          ls -l
+          for deb in *.deb; do dpkg-deb --info "$deb"; dpkg-deb --contents "$deb"; done
+          set -- ./*.deb
+          test "$#" -eq 3
+          test "$(dpkg-deb --field "arcade-controlblock_${VERSION}_arm64.deb" Architecture)" = arm64
+          test "$(dpkg-deb --field "arcade-defaults_${VERSION}_all.deb" Version)" = "$VERSION"
+          dpkg-deb --field "arcade_${VERSION}_all.deb" Depends | grep -F "arcade-controlblock (= $VERSION)"
+          # The emulator packages at exactly emulators/modules.json's versions (docs/platform.md#arcade).
+          dpkg-deb --field "arcade_${VERSION}_all.deb" Depends | grep -F "$(python3 -I "$GITHUB_WORKSPACE/packages/emulator-depends.py")"
+          mkdir -p x
+          dpkg-deb -x "arcade-controlblock_${VERSION}_arm64.deb" x
+          file x/usr/bin/controlblock | grep -F 'ARM aarch64'
+          dpkg-deb -x "arcade-defaults_${VERSION}_all.deb" x
+          cmp x/usr/share/arcade/profile.schema.json "$GITHUB_WORKSPACE/schema/profile.schema.json"
+          rm -rf x
+      - name: Install in a fresh Debian trixie
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/debs:/debs:ro" "$TRIXIE" \
+            sh /src/packages/install-check.sh /debs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debs-platform
+          path: ${{ runner.temp }}/debs/*.deb
+          if-no-files-found: error

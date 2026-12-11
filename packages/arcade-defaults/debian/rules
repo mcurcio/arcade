@@ -1,0 +1,29 @@
+#!/usr/bin/make -f
+# arcade-defaults (docs/platform.md#arcade-defaults). build-deb.sh writes debian/changelog and copies
+# the profile schema in as profile.schema.json; nothing in the tree holds a version.
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	python3 -I generate.py profile.schema.json debian/build-tree
+
+# packages/tests/ checks the defaults against the repository's schema and the agent's formats;
+# build-deb.sh runs it in the repository before it builds.
+override_dh_auto_test:
+
+override_dh_auto_install:
+	mkdir -p debian/arcade-defaults
+	cp -a debian/build-tree/. debian/arcade-defaults/
+	install -D -m 0755 bin/arcade-frontend-prepare \
+		debian/arcade-defaults/usr/lib/arcade-defaults/arcade-frontend-prepare
+	install -D -m 0644 systemd/arcade-frontend.service \
+		debian/arcade-defaults/usr/lib/systemd/system/arcade-frontend.service
+
+override_dh_auto_clean:
+	rm -rf debian/build-tree
+
+# Enable the frontend for the next boot but never start, stop or restart it from a maintainer
+# script: arcade-agent runs apt and stops and starts the frontend itself (docs/agent.md#restarting-the-frontend).
+override_dh_installsystemd:
+	dh_installsystemd --no-start --no-stop-on-upgrade --no-restart-after-upgrade

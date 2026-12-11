@@ -1,0 +1,11 @@
+{
+  "name": "arcade-release",
+  "private": true,
+  "description": "Release tooling for arcade: semantic-release computes and publishes releases from Conventional Commits (docs/release.md).",
+  "license": "GPL-3.0-only",
+  "devDependencies": {
+    "@semantic-release/exec": "7.1.0",
+    "conventional-changelog-conventionalcommits": "9.3.1",
+    "semantic-release": "25.0.9"
+  }
+}

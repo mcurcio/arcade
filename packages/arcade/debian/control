@@ -1,0 +1,25 @@
+Source: arcade
+Section: metapackages
+Priority: optional
+Maintainer: arcade <noreply@example.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/mcurcio/arcade
+Vcs-Browser: https://github.com/mcurcio/arcade/tree/main/packages/arcade
+
+Package: arcade
+Architecture: all
+# One release moves together (docs/platform.md#arcade): the release's own packages at exactly this
+# package's version, the emulator packages at exactly the versions emulators/modules.json records
+# (arcade:Emulators, filled in by debian/rules). The cores stay optional; the profile chooses them.
+Depends: arcade-agent (= ${binary:Version}),
+ arcade-controlblock (= ${binary:Version}),
+ arcade-defaults (= ${binary:Version}),
+ ${arcade:Emulators},
+ ${misc:Depends}
+Description: platform of an arcade cabinet (metapackage)
+ Installs one arcade release's platform: the agent, the ControlBlock driver,
+ the release defaults, EmulationStation, RetroArch and runcommand, each at
+ exactly this version. The libretro cores (arcade-lr-*) are installed by
+ arcade-agent for the systems a cabinet's profile lists.

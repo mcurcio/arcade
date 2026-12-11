@@ -1,0 +1,29 @@
+# One converge (docs/agent.md#the-units). Started by arcade-agent-boot.timer and arcade-agent.timer,
+# or by hand:
+#   sudo systemctl start arcade-agent.service; journalctl -u arcade-agent -o cat
+[Unit]
+Description=arcade agent: apply this cabinet's profile
+Documentation=https://github.com/mcurcio/arcade/blob/main/docs/agent.md
+Wants=network-online.target
+# Debian's own apt timers, if the image keeps any, go first; apt's lock timeout covers the rest.
+After=network-online.target arcade-dpkg-repair.service remote-fs.target apt-daily.service apt-daily-upgrade.service
+# A failed converge (the network or GitHub briefly down, slow Wi-Fi, an apt lock) is tried again
+# with a growing delay instead of waiting for the nightly window (docs/agent.md#the-units). The start
+# limit ends the retries after about four hours of failures; a timer run after the six-hour
+# window, or a reboot, starts afresh.
+StartLimitIntervalSec=6h
+StartLimitBurst=12
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/arcade-agent run
+# Waiting for idle can take up to the agent's --max-wait (an hour) before apt even starts.
+TimeoutStartSec=3h
+# A converge stopped midway is safe: files are replaced atomically, the next run finishes the rest,
+# and arcade-dpkg-repair finishes an interrupted dpkg at the next boot (docs/agent.md#the-units).
+TimeoutStopSec=5min
+Nice=10
+Restart=on-failure
+RestartSec=2min
+RestartSteps=5
+RestartMaxDelaySec=30min

@@ -1,0 +1,63 @@
+# METABEGIN
+# X-Env-Layer-Name: arcade-base
+# X-Env-Layer-Category: app
+# X-Env-Layer-Desc: What makes the OS arcade's L0 (docs/image.md#what-is-in-the-image):
+#  arcade-agent from this run's debs-agent artifact, the release repository's
+#  public key, the boot partition's defaults (arcade.conf, an empty arcade.txt
+#  that config.txt includes, the cloud-init seed templates), the first-boot root
+#  expansion, and the frontend user's sudo grant taken back.
+# X-Env-Layer-Version: 1.0.0
+# X-Env-Layer-Requires: arcade-os,device-user-admin,openssh-server
+#
+# X-Env-VarPrefix: arcade
+#
+# X-Env-Var-agent_deb:
+# X-Env-Var-agent_deb-Desc: Host path to the arcade-agent .deb to install.
+# X-Env-Var-agent_deb-Required: y
+# X-Env-Var-agent_deb-Valid: file
+# X-Env-Var-agent_deb-Set: y
+#
+# X-Env-Var-keyring:
+# X-Env-Var-keyring-Desc: Host path to the release repository's public key,
+#  dearmored, installed as /usr/share/keyrings/arcade-archive-keyring.gpg.
+# X-Env-Var-keyring-Required: y
+# X-Env-Var-keyring-Valid: file
+# X-Env-Var-keyring-Set: y
+#
+# X-Env-Var-srcdir: ${DIRECTORY}/..
+# X-Env-Var-srcdir-Desc: image/ in this repository: boot-templates/ and files/.
+# X-Env-Var-srcdir-Required: n
+# X-Env-Var-srcdir-Valid: dir
+# X-Env-Var-srcdir-Set: y
+# METAEND
+---
+mmdebstrap:
+  customize-hooks:
+    - |-
+      set -eu
+      src=$IGconf_arcade_srcdir
+      # The agent, with whatever it Depends on from the OS's own sources.
+      cp "$IGconf_arcade_agent_deb" "$1/tmp/arcade-agent.deb"
+      chroot "$1" apt-get install -y --no-install-recommends /tmp/arcade-agent.deb
+      rm -f "$1/tmp/arcade-agent.deb"
+      install -D -m 0644 "$IGconf_arcade_keyring" "$1/usr/share/keyrings/arcade-archive-keyring.gpg"
+      # Boot partition defaults; config.txt's include line is this layer's config.txt.d fragment.
+      mkdir -p "$1/boot/firmware"
+      for f in arcade.conf user-data meta-data network-config profile.json.example; do
+        install -m 0644 "$src/boot-templates/$f" "$1/boot/firmware/$f"
+      done
+      # The starter profile names this image's own release, so that it works copied as it is
+      # (docs/image.md#the-boot-partition).
+      sed -i "s/\"release\": \"[^\"]*\"/\"release\": \"v${IGconf_artefact_version}\"/" \
+        "$1/boot/firmware/profile.json.example"
+      grep -q "\"release\": \"v${IGconf_artefact_version}\"" "$1/boot/firmware/profile.json.example"
+      : > "$1/boot/firmware/arcade.txt"
+      # First-boot root expansion (docs/image.md#first-boot).
+      install -D -m 0755 "$src/files/arcade-growfs.sh" "$1/usr/local/sbin/arcade-growfs"
+      install -D -m 0644 "$src/files/arcade-growfs.service" "$1/etc/systemd/system/arcade-growfs.service"
+      chroot "$1" systemctl enable arcade-growfs.service
+      # device-user-admin granted user1 sudo only so that sudo stays installed (docs/image.md#users).
+      rm -f "$1/etc/sudoers.d/010_rpi-passwd"
+      if chroot "$1" id -nG "$IGconf_device_user1" | tr ' ' '\n' | grep -qx sudo; then
+        chroot "$1" gpasswd -d "$IGconf_device_user1" sudo
+      fi

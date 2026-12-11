@@ -1,0 +1,16 @@
+# Finish an interrupted dpkg run before anything uses the packages (docs/agent.md#the-units): a
+# power cut during an upgrade leaves packages unpacked but not configured, and the next boot heals it.
+[Unit]
+Description=arcade: finish interrupted package configuration
+Documentation=https://github.com/mcurcio/arcade/blob/main/docs/agent.md
+After=local-fs.target
+Before=multi-user.target arcade-agent.service arcade-frontend.service apt-daily.service apt-daily-upgrade.service
+
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/usr/bin/dpkg --configure -a --force-confdef --force-confold
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

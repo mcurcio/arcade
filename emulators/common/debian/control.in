@@ -1,0 +1,14 @@
+Source: @PACKAGE@
+Section: games
+Priority: optional
+Maintainer: arcade <noreply@example.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: @HOMEPAGE@
+Rules-Requires-Root: no
+
+Package: @PACKAGE@
+Architecture: all
+Depends: ${misc:Depends}, @DEPENDS@
+Description: @SUMMARY@
+@LONG@

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Create the frontend user and its RetroPie tree (docs/platform.md#the-frontend-user). The user is
+# kept on removal, as Debian keeps system accounts: its home holds saves when no share is mounted.
+set -e
+
+if [ "$1" = configure ]; then
+	if ! getent passwd arcade >/dev/null; then
+		useradd --create-home --home-dir /home/arcade --shell /bin/bash --user-group \
+			--comment "arcade frontend" arcade
+	fi
+	for group in video render input audio; do
+		if getent group "$group" >/dev/null; then
+			usermod --append --groups "$group" arcade
+		fi
+	done
+	for dir in /home/arcade/RetroPie /home/arcade/RetroPie/roms /home/arcade/RetroPie/BIOS \
+		/home/arcade/RetroPie/saves /home/arcade/RetroPie/media; do
+		# A mounted share keeps its own owner; only a local folder is created and chowned.
+		if [ ! -e "$dir" ]; then
+			install -d -o arcade -g arcade -m 0755 "$dir"
+		fi
+	done
+fi
+
+#DEBHELPER#

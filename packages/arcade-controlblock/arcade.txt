@@ -1,0 +1,10 @@
+# Written by arcade-controlblock from /usr/share/arcade-controlblock/arcade.txt; config.txt includes
+# it last (docs/platform.md#arcadetxt). Edits are replaced when the package is upgraded.
+
+# The ControlBlock's MCP23S17 port expanders sit on SPI0, chip select 0: the driver opens
+# /dev/spidev0.0.
+dtparam=spi=on
+
+# A Pi 5 fed through the ControlBlock's header cannot learn its supply's rating and limits its USB
+# ports to 600 mA; ControlBlockService2's installer sets this too. Use a supply that can carry it.
+usb_max_current_enable=1

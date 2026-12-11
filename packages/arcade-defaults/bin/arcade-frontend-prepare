@@ -1,0 +1,117 @@
+#!/usr/bin/python3 -I
+"""Seed EmulationStation's and RetroArch's input settings before the frontend starts.
+
+Runs as the frontend user from arcade-frontend.service (ExecStartPre). It only adds what is
+missing and never fails the frontend's start; docs/platform.md#the-frontend says why each step is
+here and what it leaves alone. Standard library only.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SHARE = Path("/usr/share/arcade")
+RETROPIE_ES = Path("/opt/retropie/configs/all/emulationstation")
+
+
+def write_atomic(path: Path, data: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        os.fchmod(fd, 0o644)  # mkstemp's 0600 would differ from the files EmulationStation writes
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def link_es_home(home: Path, retropie_es: Path) -> str | None:
+    """Point ~/.emulationstation at RetroPie's config folder, where the agent writes the theme."""
+    link = home / ".emulationstation"
+    if link.exists() or link.is_symlink() or not retropie_es.parent.is_dir():
+        return None
+    retropie_es.mkdir(exist_ok=True)
+    link.symlink_to(retropie_es)
+    return f"linked {link} to {retropie_es}"
+
+
+def seed_file(target: Path, source: Path) -> str | None:
+    """Copy a default only when the target does not exist: afterwards the file is EmulationStation's."""
+    if target.exists():
+        return None
+    write_atomic(target, source.read_text(encoding="utf-8"))
+    return f"seeded {target}"
+
+
+def merge_es_input(target: Path, source: Path) -> str | None:
+    """Add arcade's joystick entries to an existing es_input.cfg that has none for that device."""
+    if not target.exists():
+        return seed_file(target, source)
+    ours = ET.parse(source).getroot()
+    try:
+        tree = ET.parse(target)
+    except ET.ParseError as error:
+        return f"left {target} alone: {error}"
+    root = tree.getroot()
+    if root.tag != "inputList":
+        return f"left {target} alone: not an inputList"
+    known = {node.get("deviceName") for node in root.iter("inputConfig")}
+    added = [node for node in ours.iter("inputConfig")
+             if node.get("type") == "joystick" and node.get("deviceName") not in known]
+    if not added:
+        return None
+    root.extend(added)
+    ET.indent(tree, space="\t")
+    write_atomic(target, '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n")
+    return f"added {', '.join(n.get('deviceName', '') for n in added)} to {target}"
+
+
+def sync_file(target: Path, source: Path) -> str | None:
+    """Keep a file arcade alone defines (the ControlBlock autoconfig) equal to the release's."""
+    data = source.read_text(encoding="utf-8")
+    if target.exists() and target.read_text(encoding="utf-8") == data:
+        return None
+    write_atomic(target, data)
+    return f"wrote {target}"
+
+
+def prepare(home: Path, share: Path = SHARE, retropie_es: Path = RETROPIE_ES) -> list[str]:
+    done: list[str] = []
+    steps = [
+        lambda: link_es_home(home, retropie_es),
+        lambda: seed_file(home / ".emulationstation" / "es_settings.cfg",
+                          share / "emulationstation" / "es_settings.cfg"),
+        lambda: merge_es_input(home / ".emulationstation" / "es_input.cfg",
+                               share / "emulationstation" / "es_input.cfg"),
+    ]
+    steps += [
+        (lambda src=src: sync_file(home / ".config" / "retroarch" / "autoconfig" / src.name, src))
+        for src in sorted((share / "retroarch" / "autoconfig").glob("*.cfg"))
+    ]
+    for step in steps:
+        try:
+            message = step()
+        except OSError as error:
+            message = f"skipped: {error}"
+        if message:
+            done.append(message)
+    return done
+
+
+def main() -> int:
+    home = Path(os.environ.get("HOME") or Path.home())
+    for message in prepare(home):
+        print(f"arcade-frontend-prepare: {message}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

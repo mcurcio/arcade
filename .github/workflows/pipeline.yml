@@ -1,0 +1,297 @@
+# The release pipeline (docs/release.md): computes the version, calls each part's reusable workflow,
+# assembles and signs the flat apt repository, builds the image and, on main, publishes the GitHub
+# release and then checks it the way apt will read it.
+#
+#   pull request   -> builds and checks everything at v0.1.0-pr.<PR>.<run> (packages 0.1.0~pr<PR>.<run>);
+#                     publishes nothing
+#   push to main   -> semantic-release's vX.Y.Z, when the commits since the last release call for one;
+#                     a 0.x release is marked as a GitHub prerelease
+name: pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run; main's runs queue, and a run whose commit is
+# no longer main's head publishes nothing (docs/release.md#publishing).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Debian trixie, as the cabinet's Raspberry Pi OS: apt here reads the repository as the cabinet's does.
+  TRIXIE: debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+
+jobs:
+  # One job for both events, with steps chosen by the event, rather than one job per event: a job
+  # whose ancestors include a skipped job is itself skipped unless its `if` says otherwise, so a
+  # skipped version job would silently skip every job after it (docs/release.md#the-pipeline).
+  version:
+    name: version
+    runs-on: ubuntu-24.04
+    # semantic-release checks that it may push the tag even in a dry run; on a pull request no step
+    # uses the token, and the publish job needs the same permission anyway.
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      plain: ${{ steps.version.outputs.plain }}
+      debian: ${{ steps.version.outputs.debian }}
+      # Only main publishes; a pull request's build is checked and kept as workflow artifacts.
+      publish: ${{ github.event_name == 'push' && steps.version.outputs.tag != '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # semantic-release reads every tag.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          persist-credentials: ${{ github.event_name == 'push' }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: release/.nvmrc
+          cache: npm
+          cache-dependency-path: release/package-lock.json
+      - name: Compute the next version (semantic-release, dry run)
+        if: github.event_name == 'push'
+        working-directory: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
+        run: |
+          # Until the first release, a local v0.0.0 makes it 0.1.0 rather than 1.0.0 (docs/release.md#versions).
+          ./baseline-tag.sh
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install semantic-release --dry-run
+      - id: version
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          RUN: ${{ github.run_number }}
+          NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            python3 -I release/version.py preview --pr "$PR" --run "$RUN" | tee -a "$GITHUB_OUTPUT"
+          elif [ -s "$NEXT_VERSION_FILE" ]; then
+            python3 -I release/version.py release "$(cat "$NEXT_VERSION_FILE")" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No commit since the last release calls for a new one: packages build, nothing is published."
+          fi
+      - env:
+          TAG: ${{ steps.version.outputs.tag }}
+          DEBIAN: ${{ steps.version.outputs.debian }}
+        run: echo "### Release ${TAG:-none} (packages ${DEBIAN:-0.0.0~dev})" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  agent:
+    needs: version
+    uses: ./.github/workflows/agent.yml
+    with:
+      version: ${{ needs.version.outputs.debian }}
+
+  platform:
+    needs: version
+    uses: ./.github/workflows/platform.yml
+    with:
+      version: ${{ needs.version.outputs.debian }}
+
+  # Emulator packages carry their own <upstream>+arcade<N> versions, not the release's.
+  emulators:
+    uses: ./.github/workflows/emulators.yml
+
+  repo:
+    name: apt repository
+    needs: [version, agent, platform, emulators]
+    if: needs.version.outputs.tag != ''
+    # arm64, as the cabinet: the apt check below downloads every package for its own architecture.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends apt-utils dpkg-dev gnupg gpgv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: debs-*
+          path: ${{ runner.temp }}/debs
+      - name: Assemble
+        env:
+          DEBIAN: ${{ needs.version.outputs.debian }}
+        run: release/assemble-repo.sh "$DEBIAN" "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/debs"
+      - name: Sign
+        env:
+          # A release signs with the stable key, and a pull request with an ephemeral one, so no
+          # pull request's workflow sees the stable key (docs/release.md#signing).
+          APT_SIGNING_KEY: ${{ github.event_name == 'push' && secrets.APT_SIGNING_KEY || '' }}
+        run: |
+          # A release signed with a one-off key strands every card flashed from it at the next release.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::error::APT_SIGNING_KEY is not set: a release must be signed with the stable key (docs/release.md#the-stable-signing-key)."
+            exit 1
+          fi
+          release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey"
+      - name: Verify
+        run: release/verify-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
+      - name: apt in Debian trixie reads it (served over HTTP)
+        env:
+          DEBIAN: ${{ needs.version.outputs.debian }}
+        run: |
+          python3 -I -m http.server --bind 127.0.0.1 --directory "$RUNNER_TEMP/apt-repo" 8080 > "$RUNNER_TEMP/http.log" 2>&1 &
+          for _ in $(seq 50); do curl -fsS -o /dev/null http://127.0.0.1:8080/Release && break; sleep 0.2; done
+          docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
+            "$TRIXIE" bash /release/apt-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg "$DEBIAN"
+          cat "$RUNNER_TEMP/http.log"
+      - name: A cabinet's install from it (every part together)
+        env:
+          DEBIAN: ${{ needs.version.outputs.debian }}
+        # The http.server from the step above still serves the repository (docs/release.md#the-install-check).
+        run: |
+          docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD:/src:ro" \
+            "$TRIXIE" bash /src/release/install-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg \
+            "$DEBIAN" /src/examples/profile.example.json
+      - name: Summary
+        run: |
+          {
+            echo '### apt repository'
+            echo '```'
+            ls -l "$RUNNER_TEMP/apt-repo"
+            gpg --show-keys --with-fingerprint "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.asc"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-repo
+          path: ${{ runner.temp }}/apt-repo/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-pubkey
+          path: ${{ runner.temp }}/apt-pubkey/*
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    needs: [version, repo]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.version.outputs.tag }}
+
+  publish:
+    name: publish
+    needs: [version, repo, image]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      published: ${{ steps.check.outputs.published }}
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      PLAIN: ${{ needs.version.outputs.plain }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # semantic-release reads every tag and pushes the new one.
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apt-repo
+          path: ${{ runner.temp }}/artifacts/apt-repo
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apt-pubkey
+          path: ${{ runner.temp }}/artifacts/apt-pubkey
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/artifacts/image
+      - name: Gather the assets
+        run: |
+          # One flat directory, as the release's download URL is (docs/release.md#asset-names).
+          mkdir release/assets
+          for artifact in apt-repo apt-pubkey image; do
+            test -d "$RUNNER_TEMP/artifacts/$artifact" || { echo "artifact $artifact is missing" >&2; exit 1; }
+            for file in "$RUNNER_TEMP/artifacts/$artifact"/*; do
+              name=${file##*/}
+              if [ -e "release/assets/$name" ]; then echo "two artifacts hold $name" >&2; exit 1; fi
+              cp "$file" "release/assets/$name"
+            done
+          done
+          ls -l release/assets
+          test -f "release/assets/arcade-base-$PLAIN.img.xz"
+          test -f release/assets/InRelease
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: release/.nvmrc
+          cache: npm
+          cache-dependency-path: release/package-lock.json
+      - name: Publish the release (semantic-release)
+        working-directory: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # next-version.sh refuses to publish under any version but the one this run built.
+          EXPECTED_VERSION: ${{ needs.version.outputs.plain }}
+        run: |
+          ./baseline-tag.sh
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install semantic-release
+
+      - id: check
+        name: Did the release appear
+        run: |
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            # Every gathered file is an asset of the release, under its own name.
+            find release/assets -type f -printf '%f\n' | sort | diff - <(jq -r '.assets[].name' "$RUNNER_TEMP/release.json" | sort)
+          else
+            # semantic-release publishes nothing when main moved on; the newer run releases instead.
+            echo "::notice::$TAG was not published: main has moved on since this run started."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mark a 0.x release as a prerelease
+        if: steps.check.outputs.published == 'true' && startsWith(needs.version.outputs.plain, '0.')
+        # Until 1.0.0 every release is a prerelease (docs/release.md#publishing): semantic-release's
+        # GitHub plugin marks only prerelease branches, so the flag is set here.
+        run: |
+          gh api -X PATCH "repos/$GH_REPO/releases/$(jq -r .id "$RUNNER_TEMP/release.json")" -F prerelease=true \
+            --jq '"prerelease=\(.prerelease) \(.html_url)"' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    name: verify the published release
+    needs: [version, publish]
+    if: needs.publish.outputs.published == 'true'
+    # arm64, as the cabinet: apt downloads every package for its own architecture.
+    runs-on: ubuntu-24.04-arm
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      DEBIAN: ${{ needs.version.outputs.debian }}
+      # The URL a cabinet's apt source names (docs/release.md#the-apt-repository).
+      BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.version.outputs.tag }}/
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apt-pubkey
+          path: ${{ runner.temp }}/apt-pubkey
+      - name: Signatures and hashes at the release URL
+        run: release/verify-repo.sh "$BASE" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
+      - name: apt in Debian trixie reads the release
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
+            "$TRIXIE" bash /release/apt-check.sh "$BASE" /key/arcade-archive-keyring.gpg "$DEBIAN"

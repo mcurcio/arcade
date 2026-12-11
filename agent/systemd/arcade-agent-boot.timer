@@ -1,0 +1,15 @@
+# The converge soon after every boot (docs/agent.md#the-timer): a fresh card sets itself up, later
+# boots heal. A timer of its own because systemd adds a timer's RandomizedDelaySec to every trigger
+# in it, OnBootSec included, so this one must carry no random delay; the nightly window is
+# arcade-agent.timer's.
+[Unit]
+Description=arcade agent: converge soon after boot
+Documentation=https://github.com/mcurcio/arcade/blob/main/docs/agent.md
+
+[Timer]
+Unit=arcade-agent.service
+OnBootSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

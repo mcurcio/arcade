@@ -1,0 +1,4 @@
+
+# Settings owned by arcade's packages: arcade-controlblock ships arcade.txt, the base image ships it
+# empty (docs/image.md#the-boot-partition). Kept last so that it applies to every board.
+include arcade.txt

@@ -1,0 +1,23 @@
+# cloud-init network-config (netplan version 2), read from this boot partition on first boot
+# (docs/image.md#first-boot). NetworkManager renders it, as on Raspberry Pi OS.
+#
+# As shipped it sets nothing: NetworkManager then brings up wired Ethernet with DHCP. For Wi-Fi or
+# a fixed address, uncomment the example below (remove "# " from each line) and replace its values.
+# Reference: https://cloudinit.readthedocs.io/en/latest/reference/network-config-format-v2.html
+#
+# BEGIN example
+# network:
+#   version: 2
+#   ethernets:
+#     eth0:
+#       dhcp4: true
+#       optional: true
+#   wifis:
+#     wlan0:
+#       dhcp4: true
+#       optional: true
+#       regulatory-domain: US
+#       access-points:
+#         "example-ssid":
+#           password: "example-passphrase"
+# END example

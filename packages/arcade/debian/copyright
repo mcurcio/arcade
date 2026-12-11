@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: arcade
+Source: https://github.com/mcurcio/arcade
+
+Files: *
+Copyright: 2026 arcade contributors
+License: GPL-3
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in /usr/share/common-licenses/GPL-3.

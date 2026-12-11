@@ -1,0 +1,25 @@
+# The ControlBlock driver: two gamepads from the board's inputs and the power switch
+# (docs/platform.md#the-driver).
+[Unit]
+Description=ControlBlock driver (gamepads and power switch)
+Documentation=https://github.com/mcurcio/arcade/blob/main/docs/platform.md#the-driver
+# The driver holds the "power on" line (GPIO 17) while it runs; stopped early in a shutdown, it
+# would let the board cut power while filesystems are still mounted. Without the default
+# dependencies it is not stopped by shutdown.target, and goes in systemd's final kill, after the
+# units and the mounts other than the root file system (docs/platform.md#the-power-switch).
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service systemd-udevd.service systemd-udev-trigger.service
+Wants=systemd-modules-load.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# /dev/spidev0.0 appears only once arcade.txt's dtparam=spi=on is in effect, which takes a reboot
+# after the first install; until then each start waits 30 s and fails, and systemd retries.
+ExecStartPre=/usr/bin/udevadm wait --timeout=30 /dev/spidev0.0 /dev/gpiochip0
+ExecStart=/usr/bin/controlblock
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

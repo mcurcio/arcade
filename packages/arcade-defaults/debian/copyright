@@ -1,0 +1,33 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: arcade
+Source: https://github.com/mcurcio/arcade
+
+Files: *
+Copyright: 2026 arcade contributors
+License: GPL-3
+
+Files: shaders/glsl/crt-pi.glsl shaders/crt-pi.glslp
+Copyright: 2015-2016 davej
+Comment: From libretro/glsl-shaders at commit a35069864b4bf30f8c8e740d57206543fb7e745e
+ (crt/shaders/crt-pi.glsl, crt/crt-pi.glslp); the preset's shader path changed.
+License: GPL-2+
+
+Files: shaders/glsl/lcd3x.glsl shaders/lcd3x.glslp
+Copyright: Gigaherz
+Comment: From libretro/glsl-shaders at commit a35069864b4bf30f8c8e740d57206543fb7e745e
+ (handheld/shaders/lcd3x.glsl, handheld/lcd3x.glslp); the preset's shader path changed.
+License: public-domain
+ The shader's header says: "License: Public domain".
+
+License: GPL-3
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in /usr/share/common-licenses/GPL-3.
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation; either version 2 of the License, or (at your option) any later
+ version.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in /usr/share/common-licenses/GPL-2.

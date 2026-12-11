@@ -1,0 +1,16 @@
+# The nightly converge (docs/agent.md#the-timer). The agent replaces OnCalendar and
+# RandomizedDelaySec with the profile's updates.window in
+# /etc/systemd/system/arcade-agent.timer.d/window.conf. No OnBootSec here: systemd would add the
+# random delay to it too; arcade-agent-boot.timer is the converge after boot.
+[Unit]
+Description=arcade agent: converge nightly
+Documentation=https://github.com/mcurcio/arcade/blob/main/docs/agent.md
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=7140
+FixedRandomDelay=true
+Persistent=false
+
+[Install]
+WantedBy=timers.target

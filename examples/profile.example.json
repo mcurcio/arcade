@@ -1,0 +1,25 @@
+{
+  "$schema": "../schema/profile.schema.json",
+  "release": "v0.1.0",
+  "systems": ["arcade", "nes", "snes", "megadrive", "gb", "gba", "psx", "pcengine", "atari2600"],
+  "mounts": {
+    "roms": { "source": "nas.example:/srv/roms", "options": "ro,vers=4.2" },
+    "bios": { "source": "nas.example:/srv/roms/bios", "options": "ro,vers=4.2" },
+    "saves": { "source": "nas.example:/srv/arcade/saves" },
+    "media": { "source": "nas.example:/srv/arcade/media" }
+  },
+  "controls": {
+    "wiring": { "cb1.p1.b7": "p1.coin" },
+    "hotkeys": { "enable": "p1.coin", "exit": "p1.start" },
+    "systems": {
+      "snes": { "y": "p1.b1", "b": "p1.b2", "x": "p1.b4", "a": "p1.b5" }
+    },
+    "games": {
+      "arcade/sf2": { "core": "fbneo", "layout": "six-button" },
+      "arcade/galaga": { "a": "p1.b1" }
+    }
+  },
+  "frontend": { "theme": "carbon-2021" },
+  "video": { "shader": { "arcade": "crt-pi", "gba": "none" } },
+  "updates": { "window": "03:00-05:00" }
+}

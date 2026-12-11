@@ -1,0 +1,31 @@
+Source: arcade-controlblock
+Section: misc
+Priority: optional
+Maintainer: arcade <noreply@example.invalid>
+Build-Depends: debhelper-compat (= 13),
+ cmake,
+ libgpiod-dev,
+ libjsoncpp-dev
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/mcurcio/arcade
+Vcs-Browser: https://github.com/mcurcio/arcade/tree/main/packages/arcade-controlblock
+
+Package: arcade-controlblock
+Architecture: arm64
+Depends: systemd,
+ udev,
+ ${shlibs:Depends},
+ ${misc:Depends}
+Description: petrockblog ControlBlock driver for an arcade cabinet
+ ControlBlockService2, petrockblog's driver for the ControlBlock (revision 2)
+ on a Raspberry Pi 5, built at a pinned commit: it reads the board's two
+ MCP23S17 port expanders over SPI, presents player 1's and player 2's inputs
+ as two gamepads through uinput and handles the board's power switch.
+ .
+ The package also enables SPI in the boot partition's arcade.txt, waits for
+ arcade-agent's converge before a power-switch shutdown, and pins the Raspberry
+ Pi 5 kernel package to the version the release was checked against.
+ .
+ ControlBlockService2 may be used and redistributed for non-commercial
+ purposes only; see /usr/share/doc/arcade-controlblock/copyright.

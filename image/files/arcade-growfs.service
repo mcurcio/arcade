@@ -1,0 +1,14 @@
+# Grows the root partition and filesystem to fill the SD card, once (docs/image.md#first-boot).
+[Unit]
+Description=Grow the root filesystem to fill the card
+After=local-fs.target
+Before=arcade-agent.service
+ConditionPathExists=!/var/lib/arcade-growfs/done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/arcade-growfs
+
+[Install]
+WantedBy=multi-user.target

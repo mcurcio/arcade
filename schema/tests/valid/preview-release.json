@@ -1,0 +1,1 @@
+{"release":"v0.1.0-pr.3.17","systems":["n64"],"mounts":{"roms":{"source":"192.0.2.1:/srv/roms"}},"controls":{"games":{"n64/Some Game (USA)":{"core":"mupen64plus-next"}}},"updates":{"window":"23:30-01:00"}}

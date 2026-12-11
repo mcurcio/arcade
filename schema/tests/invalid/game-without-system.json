@@ -1,0 +1,1 @@
+{"release":"v0.1.0","systems":["nes"],"mounts":{"roms":{"source":"nas.example:/srv/roms"}},"controls":{"games":{"zelda":{"a":"p1.b1"}}}}

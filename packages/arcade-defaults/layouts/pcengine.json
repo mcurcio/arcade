@@ -1,0 +1,9 @@
+{
+  "description": "PC Engine: II then I, left to right on the top row (RetroPad B = II, A = I).",
+  "buttons": {
+    "b": "p1.b1",
+    "a": "p1.b2",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}
