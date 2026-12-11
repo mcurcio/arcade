@@ -125,6 +125,28 @@ class Seeds(Cabinet):
         self.assertEqual(self.p(NES_RA).read_text(), "# changed\n")
         self.assertTrue(self.p(f"{CFG}/nes").is_dir())
 
+    def test_retroarch_main_config_includes_the_arcade_base_settings_first(self) -> None:
+        main = f"{CFG}/all/retroarch.cfg"
+        include = '#include "/usr/share/arcade/retroarch/retroarch.cfg"'
+
+        def retroarch(text: str) -> None:
+            self.install("arcade-retroarch", seeds=[
+                {"path": main, "type": "file", "mode": "0644", "owner": "arcade", "sha256": sha(text)},
+            ], files={main: text})
+
+        retroarch('savefile_directory = "default"\n')
+        self.assertIn(main, self.apply())
+        lines = self.p(main).read_text().splitlines()
+        # RetroArch keeps the first value per key, so the include comes before the seed's own keys.
+        self.assertLess(lines.index(include), lines.index('savefile_directory = "default"'))
+        self.assertNotIn(main, self.apply())  # idempotent
+        retroarch("# v2\n")
+        self.apply()
+        self.assertEqual(self.p(main).read_text().splitlines()[-2:], [include, "# v2"])  # untouched: upgraded
+        self.remove("arcade-retroarch")
+        self.apply()
+        self.assertFalse(self.p(main).exists())  # untouched: removed with its package
+
     def test_symlink_seeds(self) -> None:
         link = "/home/arcade/.emulationstation"
         self.install("arcade-emulationstation", seeds=[

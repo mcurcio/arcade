@@ -12,8 +12,8 @@
       "package": "arcade-retropie-common",
       "kind": "common",
       "version": "4.8.12+git20261205.27e63d1",
-      "revision": 1,
-      "inputs": "6ba6fb6eb22bff99"
+      "revision": 2,
+      "inputs": "8ff1c06594dd4a40"
     },
     {
       "module": "runcommand",

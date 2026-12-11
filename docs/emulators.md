@@ -168,6 +168,12 @@ makes the system match the fragments installed now:
 - **Seeds** are created when missing and owned by `arcade`. A seed is upgraded with its package
   only while the file is still exactly what was seeded, and removed with its package only then:
   a changed file is never overwritten or removed. A file that was there before is left alone.
+  One seed gets a line of arcade's in front of its own content: RetroArch's main config
+  (`configs/all/retroarch.cfg`) starts with
+  `#include "/usr/share/arcade/retroarch/retroarch.cfg"`, arcade-defaults' base settings
+  ([what the other packages read](platform.md#what-the-other-packages-read)). RetroArch keeps the
+  first value it reads for a key, so they win over the keys RetroPie's seed sets; "exactly what was
+  seeded" then means the seed with that line.
 - **ini keys**: a package's own keys (its emulator lines) follow it; defaults (`default` emulator,
   core options, autoconf flags) are set only where the file has no value. A system's `default` that
   names a removed emulator is dropped, as RetroPie-Setup's `delEmulator` does; an `emulators.cfg`
@@ -209,7 +215,8 @@ package with apt in a fresh Raspberry Pi OS container, as a cabinet would, and c
 required package installed (apt resolved each `Depends`), every ELF file under `/opt/retropie` finds
 its libraries, `retroarch --version` runs, each core is in an `emulators.cfg`, `es_systems.cfg` lists
 the nine required systems with ROM folders under `/home/arcade/RetroPie/roms`, the configuration is
-`arcade`'s, a second `apply` changes nothing, removing `arcade-lr-fceumm` removes its emulator line
+`arcade`'s, RetroArch's main config includes arcade's base settings before its own keys, a second
+`apply` changes nothing, removing `arcade-lr-fceumm` removes its emulator line
 but not a changed file, and reinstalling restores it. It cannot show a frontend on a screen or a
 game running: that is hardware's.
 

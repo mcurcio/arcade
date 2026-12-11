@@ -96,6 +96,17 @@ else
 	fail "configuration ownership or the ~/.emulationstation link is wrong"
 fi
 
+# RetroArch's main config includes arcade-defaults' base settings before any key of its own, since
+# RetroArch keeps the first value it reads (docs/platform.md#what-the-other-packages-read).
+main=/opt/retropie/configs/all/retroarch.cfg
+first_key="$(grep -n -m1 -E '^[[:space:]]*[a-z_0-9]+[[:space:]]*=' "$main" | cut -d: -f1)"
+include_line="$(grep -n -m1 -F '#include "/usr/share/arcade/retroarch/retroarch.cfg"' "$main" | cut -d: -f1)"
+if [[ -n "$include_line" && ( -z "$first_key" || "$include_line" -lt "$first_key" ) ]]; then
+	pass "$main includes the arcade base settings before its own keys"
+else
+	fail "$main does not include /usr/share/arcade/retroarch/retroarch.cfg before its own keys"
+fi
+
 # Applying again changes nothing.
 again="$(arcade-retropie-config apply)"
 if [[ "$again" == *'"changed": []'* ]]; then

@@ -164,10 +164,12 @@ The emulators part's packages are expected to:
 
 - start EmulationStation with `/usr/bin/emulationstation` (RetroPie's launcher) and keep its
   configuration in `/opt/retropie/configs/all/emulationstation`;
-- include `/usr/share/arcade/retroarch/retroarch.cfg` from RetroArch's main config
-  (`#include "/usr/share/arcade/retroarch/retroarch.cfg"`) and not set its keys there, so saves go
-  to the saves folder (the ROM share is read-only), the agent's remaps, overrides and presets load,
-  and the default hotkeys apply;
+- include `/usr/share/arcade/retroarch/retroarch.cfg` at the top of RetroArch's main config
+  (`#include "/usr/share/arcade/retroarch/retroarch.cfg"`), so saves go to the saves folder (the ROM
+  share is read-only), the agent's remaps, overrides and presets load, and the default hotkeys apply.
+  RetroArch keeps the first value it reads for a key, so the include wins over the main config's own
+  keys. arcade-retropie-config puts the line there ([configuration on the
+  cabinet](emulators.md#configuration-on-the-cabinet)), and the emulators' install test checks it;
 - install the `carbon` theme, the release's default `ThemeSet`.
 
 ## arcade-controlblock

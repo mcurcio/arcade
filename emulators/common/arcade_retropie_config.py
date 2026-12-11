@@ -27,7 +27,6 @@ import json
 import os
 import pwd
 import re
-import shutil
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -45,12 +44,35 @@ USER = "arcade"  # the frontend user the packages are built for (docs/emulators.
 DATA_FOLDERS = tuple(f"home/{USER}/RetroPie/{name}" for name in ("roms", "BIOS", "saves", "media"))
 
 
+# Lines put before a seed's own content (docs/emulators.md#configuration-on-the-cabinet). RetroArch
+# keeps the first value it reads for a key and reads an #include where it stands, so including
+# arcade-defaults' base settings at the top of the main config makes them win over the keys
+# RetroPie's seed sets (docs/platform.md#what-the-other-packages-read).
+SEED_PREFIX = {
+    "/opt/retropie/configs/all/retroarch.cfg":
+        b'# arcade: base settings first (arcade-defaults); RetroArch keeps the first value per key.\n'
+        b'#include "/usr/share/arcade/retroarch/retroarch.cfg"\n',
+}
+
+
 class ConfigError(Exception):
     pass
 
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def atomic_write_bytes(path: Path, data: bytes, mode: int) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
 
 
 def atomic_write(path: Path, text: str, mode: int = 0o644) -> None:
@@ -128,8 +150,9 @@ class Config:
             if self.place_seed(seed, fragment, recorded.get(absolute)):
                 changed.append(absolute)
             if self.path(absolute).exists() or self.path(absolute).is_symlink():
+                placed = sha256_bytes(self.seed_content(seed, fragment)) if seed["type"] == "file" else None
                 recorded[absolute] = {"package": fragment["package"], "type": seed["type"],
-                                      "sha256": seed.get("sha256"), "target": seed.get("target")}
+                                      "sha256": placed, "target": seed.get("target")}
 
         self.unwanted = sorted(set(recorded) - set(wanted), key=lambda p: p.count("/"), reverse=True)
         return changed
@@ -169,10 +192,10 @@ class Config:
             os.symlink(seed["target"], target)
             self.chown(target, seed["owner"])
             return True
-        source = fragment["_dir"] / "seeds" / seed["path"].lstrip("/")
+        content = self.seed_content(seed, fragment)
         if target.is_file() and not target.is_symlink():
             current = sha256(target)
-            if current == seed["sha256"]:
+            if current == sha256_bytes(content):
                 return False
             untouched = previous is not None and current == previous.get("sha256")
             if not untouched:
@@ -180,10 +203,15 @@ class Config:
         elif target.exists() or target.is_symlink():
             return False
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        atomic_write_bytes(target, content, int(seed["mode"], 8))
         os.chmod(target, int(seed["mode"], 8))
         self.chown(target, seed["owner"])
         return True
+
+    def seed_content(self, seed: dict, fragment: dict) -> bytes:
+        """What a file seed puts on disk: the package's copy, after SEED_PREFIX's lines for its path."""
+        data = (fragment["_dir"] / "seeds" / seed["path"].lstrip("/")).read_bytes()
+        return SEED_PREFIX.get(seed["path"], b"") + data
 
     def remove_seed(self, absolute: str, previous: dict) -> bool:
         target = self.path(absolute)
