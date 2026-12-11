@@ -59,9 +59,10 @@ which may be skipped therefore says `if: ${{ !cancelled() && !contains(needs.*.r
 ... }}`, and reads an entry's key as `needs.<producer>.outputs.key || needs.plan.outputs.<entry>_key`:
 the producer's when it ran, the plan's when it was skipped.
 
-`ci` is the one status check a branch rule needs to require. It reads the plan: `plan`, `checks`,
-`emulators` and `repo` must succeed; a job the plan said to run (`agent`, `platform`, `image`;
-`image-trust` on a preview; `publish` for a release; `verify` once published; the warm jobs for a
+`ci` is the one status check a branch rule needs to require. It reads the plan: `plan`, `checks`
+and `repo` must succeed; a job the plan said to run (`agent`, `platform`, `image`; `emulators` when
+the plan has a module to build, a set to collect or an install test to run, since a called workflow
+whose every job is skipped reports skipped; `image-trust` on a preview; `publish` for a release; `verify` once published; the warm jobs for a
 release; `latest` on the schedule) must succeed, since a skip there is a planning bug, not a pass;
 any other job may be skipped but must not fail or be cancelled. An optional emulator module's
 failure is absorbed inside `emulators.yml` ([modules known to fail](emulators.md#modules-known-to-fail)).

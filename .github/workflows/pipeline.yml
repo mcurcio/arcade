@@ -460,6 +460,9 @@ jobs:
           R_PLATFORM: ${{ needs.platform.result }}
           F_PLATFORM: ${{ needs.plan.outputs.platform }}
           R_EMULATORS: ${{ needs.emulators.result }}
+          F_EMU_BUILD: ${{ needs.plan.outputs.build }}
+          F_EMU_COLLECT: ${{ needs.plan.outputs.collect }}
+          F_EMU_INSTALL: ${{ needs.plan.outputs.install_test }}
           R_REPO: ${{ needs.repo.result }}
           R_IMAGE: ${{ needs.image.result }}
           F_IMAGE: ${{ needs.plan.outputs.image }}
@@ -486,7 +489,10 @@ jobs:
           want checks "$R_CHECKS" success
           want agent "$R_AGENT" "$(must "$F_AGENT" run)"
           want platform "$R_PLATFORM" "$(must "$F_PLATFORM" run)"
-          want emulators "$R_EMULATORS" success
+          # A called workflow whose every job is skipped reports skipped (docs/release.md#the-pipeline).
+          emulators=hit
+          for flag in "$F_EMU_BUILD" "$F_EMU_COLLECT" "$F_EMU_INSTALL"; do [ "$flag" = run ] && emulators=run; done
+          want emulators "$R_EMULATORS" "$(must "$emulators" run)"
           want repo "$R_REPO" success
           want image "$R_IMAGE" "$(must "$F_IMAGE" run)"
           want image-trust "$R_IMAGE_TRUST" "$(must "$FLAVOR" preview)"
