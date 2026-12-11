@@ -1,0 +1,5 @@
+# Holding the Raspberry Pi 5 kernel at the release's checked version is this package's job
+# (docs/platform.md#the-kernel-pin).
+arcade-controlblock: package-installs-apt-preferences [etc/apt/preferences.d/arcade-controlblock-kernel.pref]
+# Upstream ships no manual page; the driver takes no options (docs/platform.md#the-driver).
+arcade-controlblock: no-manual-page [usr/bin/controlblock]

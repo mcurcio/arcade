@@ -1,0 +1,25 @@
+Source: arcade-defaults
+Section: games
+Priority: optional
+Maintainer: arcade <noreply@example.invalid>
+Build-Depends: debhelper-compat (= 13),
+ python3
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/mcurcio/arcade
+Vcs-Browser: https://github.com/mcurcio/arcade/tree/main/packages/arcade-defaults
+
+Package: arcade-defaults
+Architecture: all
+Depends: python3,
+ passwd,
+ systemd,
+ ${misc:Depends}
+Description: release defaults of an arcade cabinet
+ The settings an arcade release ships, laid under each cabinet's profile by
+ arcade-agent: EmulationStation and RetroArch defaults, the ControlBlock's
+ wiring, joypad autoconfig and hotkeys, a control layout per system, a shader
+ per system (crt-pi, lcd3x) and the profile schema, all in /usr/share/arcade.
+ .
+ It also creates the frontend user, arcade, and ships arcade-frontend.service,
+ which runs EmulationStation as that user on tty1 under KMS.

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Put the driver's boot settings in the boot partition's arcade.txt, which config.txt includes
+# (docs/platform.md#arcadetxt). A maintainer script, not a dpkg-owned file: the base image already
+# holds an empty arcade.txt, which a conffile install under --force-confold would keep, and the
+# boot partition is FAT. The settings take effect at the next boot, so a change asks for one.
+set -e
+
+if [ "$1" = configure ]; then
+	src=/usr/share/arcade-controlblock/arcade.txt
+	dst=/boot/firmware/arcade.txt
+	if [ -d /boot/firmware ]; then
+		if ! cmp -s "$src" "$dst"; then
+			cp "$src" "$dst.arcade-new"
+			sync "$dst.arcade-new" 2>/dev/null || sync
+			mv "$dst.arcade-new" "$dst"
+			sync
+			touch /run/reboot-required 2>/dev/null || true
+			echo arcade-controlblock >>/run/reboot-required.pkgs 2>/dev/null || true
+			echo "arcade-controlblock: wrote $dst; reboot to apply it"
+		fi
+	else
+		echo "arcade-controlblock: no /boot/firmware; $dst not written" >&2
+	fi
+fi
+
+#DEBHELPER#

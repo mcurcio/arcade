@@ -1,0 +1,14 @@
+#!/bin/sh
+# Leave arcade.txt empty again, as the base image ships it (docs/platform.md#arcadetxt).
+set -e
+
+case "$1" in
+	remove | purge)
+		if [ -f /boot/firmware/arcade.txt ]; then
+			: >/boot/firmware/arcade.txt
+			sync
+		fi
+		;;
+esac
+
+#DEBHELPER#

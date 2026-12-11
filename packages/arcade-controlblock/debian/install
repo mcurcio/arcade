@@ -1,0 +1,4 @@
+controlblockconfig.cfg etc/
+controlblockswitchoff.sh etc/
+arcade.txt usr/share/arcade-controlblock/
+systemd/arcade-controlblock.service usr/lib/systemd/system/

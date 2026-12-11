@@ -1,0 +1,5 @@
+shaders = 1
+
+shader0 = glsl/lcd3x.glsl
+scale_type0 = viewport
+filter_linear0 = false

@@ -1,0 +1,10 @@
+{
+  "description": "Atari 2600: fire on b1; coin is Select, start is Reset; the difficulty switches on the fourth column (RetroPad L, R).",
+  "buttons": {
+    "b": "p1.b1",
+    "l": "p1.b7",
+    "r": "p1.b8",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

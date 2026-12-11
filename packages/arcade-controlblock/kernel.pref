@@ -1,0 +1,6 @@
+# arcade-controlblock holds the Raspberry Pi 5 kernel at the version this release was checked
+# against (docs/platform.md#the-kernel-pin): apt upgrades it to exactly this version and never past
+# it, and leaves a newer one already installed alone. Unproven on hardware.
+Package: linux-image-rpi-2712 linux-headers-rpi-2712 linux-base-rpi-2712
+Pin: version 1:6.18.65-1+rpt1
+Pin-Priority: 999

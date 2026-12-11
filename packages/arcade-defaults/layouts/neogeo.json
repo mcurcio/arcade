@@ -1,0 +1,11 @@
+{
+  "description": "Neo Geo: A B C D in a row along the bottom row and the fourth column's bottom button.",
+  "buttons": {
+    "b": "p1.b4",
+    "a": "p1.b5",
+    "y": "p1.b6",
+    "x": "p1.b8",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

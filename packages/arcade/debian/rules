@@ -1,0 +1,5 @@
+#!/usr/bin/make -f
+# arcade, the metapackage (docs/platform.md#arcade). build-deb.sh writes debian/changelog.
+
+%:
+	dh $@

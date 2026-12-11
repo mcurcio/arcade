@@ -1,0 +1,11 @@
+{
+  "description": "Game Boy Advance: B then A on the top row, L and R on the bottom row's outer buttons.",
+  "buttons": {
+    "b": "p1.b1",
+    "a": "p1.b2",
+    "l": "p1.b4",
+    "r": "p1.b6",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}
