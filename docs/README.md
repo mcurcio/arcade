@@ -8,8 +8,17 @@ Read in this order:
 3. [Decision 0001: the arcade architecture](decisions/0001-arcade-architecture.md): the requirements,
    the decisions, the alternatives rejected and what is still to prove on hardware.
 
-Each part documents itself in `docs/<part>.md` as it is built: `agent.md`, `image.md`,
-`platform.md`, `emulators.md` and `release.md`, plus `runbook-first-flash.md` for the first cabinet.
+Then each part, which documents how it works and how to change it:
+
+| Part | Page | What it covers |
+|---|---|---|
+| image | [The base image](image.md) | L0: what the SD card image holds, the boot partition, first boot, building and checking it |
+| agent | [The agent](agent.md) | `arcade-agent`: fetching and validating the profile, the converge steps, what it renders, its units |
+| platform | [The platform packages](platform.md) | `arcade-controlblock`, `arcade-defaults` and the `arcade` metapackage; input mapping |
+| emulators | [Emulators](emulators.md) | EmulationStation, RetroArch, runcommand and the cores as packages built from RetroPie-Setup |
+| release | [Release](release.md) | versions, the signed flat apt repository, the pipeline and GitHub (pre)releases |
+
+`runbook-first-flash.md`, for the first cabinet, comes with the test kit.
 
 ## Decision records
 

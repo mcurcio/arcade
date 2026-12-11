@@ -6,7 +6,7 @@ The platform part builds three Debian packages from [`packages/`](../packages/):
 |---|---|---|---|
 | [`arcade-controlblock`](#arcade-controlblock) | arm64 | L1 | petrockblog's ControlBlock driver, its unit and configuration, the boot settings it needs (`arcade.txt`), the power-switch handler, the kernel pin |
 | [`arcade-defaults`](#arcade-defaults) | all | L3 | `/usr/share/arcade/`: the defaults the agent lays the profile over, EmulationStation and RetroArch defaults, shaders, the profile schema; the frontend user and its unit |
-| [`arcade`](#arcade) | all | meta | depends on the whole release at exactly its own version |
+| [`arcade`](#arcade) | all | meta | depends on the whole release at exact versions |
 
 Where they sit among the layers is in [the architecture](architecture.md#the-layers). No package
 here reads the profile; only the agent does ([boundaries](architecture.md#boundaries)).
@@ -268,10 +268,15 @@ the pin is a change to `kernel.pref` after the new kernel has been tried with th
 
 ## arcade
 
-`arcade` depends on `arcade-agent`, `arcade-controlblock`, `arcade-defaults`,
-`arcade-emulationstation`, `arcade-retroarch` and `arcade-runcommand`, each at exactly its own
-version (`= ${binary:Version}`), and recommends nothing: the cores are the profile's choice, and
-the agent installs them ([packages](agent.md#packages)).
+`arcade` depends on `arcade-agent`, `arcade-controlblock` and `arcade-defaults` at exactly its own
+version (`= ${binary:Version}`), and on `arcade-emulationstation`, `arcade-retroarch` and
+`arcade-runcommand` at exactly the versions [`emulators/modules.json`](../emulators/modules.json)
+records for them: emulator packages carry their own `<upstream>+arcade<N>` versions
+([emulators](emulators.md#versions-and-the-inputs-lock)). `build-deb.sh` writes those into the
+build's `debian/emulators.depends` with [`emulator-depends.py`](../packages/emulator-depends.py),
+which uses the emulators part's own version rule, and `debian/rules` passes them to
+`dh_gencontrol` as `${arcade:Emulators}`. It recommends nothing: the cores are the profile's
+choice, and the agent installs them ([packages](agent.md#packages)).
 
 ## Building
 

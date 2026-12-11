@@ -10,14 +10,13 @@ Vcs-Browser: https://github.com/mcurcio/arcade/tree/main/packages/arcade
 
 Package: arcade
 Architecture: all
-# One release moves together: every part at exactly this package's version
-# (docs/architecture.md#the-layers). The cores stay optional; the profile chooses them.
+# One release moves together (docs/platform.md#arcade): the release's own packages at exactly this
+# package's version, the emulator packages at exactly the versions emulators/modules.json records
+# (arcade:Emulators, filled in by debian/rules). The cores stay optional; the profile chooses them.
 Depends: arcade-agent (= ${binary:Version}),
  arcade-controlblock (= ${binary:Version}),
  arcade-defaults (= ${binary:Version}),
- arcade-emulationstation (= ${binary:Version}),
- arcade-retroarch (= ${binary:Version}),
- arcade-runcommand (= ${binary:Version}),
+ ${arcade:Emulators},
  ${misc:Depends}
 Description: platform of an arcade cabinet (metapackage)
  Installs one arcade release's platform: the agent, the ControlBlock driver,

@@ -25,6 +25,20 @@ mapfile -t wanted < <(apt-cache dumpavail | awk '/^Package: / { p = $2 } /^Versi
 printf '%s\n' "${wanted[@]}" | grep -qxF "arcade-agent=$version" ||
 	{ echo "apt-check: the release has no arcade-agent $version" >&2; exit 1; }
 
+# The metapackage the agent installs names every other package of the release at an exact version
+# (docs/platform.md#arcade): each of those must be in the release, or no cabinet can install it.
+if printf '%s\n' "${wanted[@]}" | grep -qxF "arcade=$version"; then
+	depends=$(apt-cache show "arcade=$version" | sed -n 's/^Depends: //p')
+	missing=0
+	while read -r dep; do
+		if [[ $dep =~ ^(arcade-[a-z0-9.+-]+)\ \(=\ ([^\)]+)\)$ ]]; then
+			printf '%s\n' "${wanted[@]}" | grep -qxF "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}" ||
+				{ echo "apt-check: arcade $version needs ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}, which the release lacks" >&2; missing=1; }
+		fi
+	done < <(tr ',' '\n' <<<"$depends" | sed 's/^ *//; s/ *$//')
+	[ "$missing" -eq 0 ] || exit 1
+fi
+
 work=$(mktemp -d)
 chown _apt "$work" 2>/dev/null || true
 cd "$work"

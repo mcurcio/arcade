@@ -15,8 +15,9 @@ in [decision 0001](decisions/0001-arcade-architecture.md).
 | L3 defaults | `arcade-defaults`, in `/usr/share/arcade/`: EmulationStation settings, RetroArch defaults, shaders per system, ControlBlock wiring, a control layout per system, hotkeys, the profile schema | apt | the profile's `release` changes |
 | L4 profile | one cabinet's values | the agent, laid over L3 at render time | its owner edits it |
 
-`arcade` is a meta package that depends on L1, L3 and `arcade-agent` at exactly its own version; the
-cores stay optional so the profile chooses them.
+`arcade` is a meta package that depends on L1, L3 and `arcade-agent` at exact versions (its own for
+the release's packages, the recorded `<upstream>+arcade<N>` for the emulator packages); the cores
+stay optional so the profile chooses them.
 
 Dependencies point one way: the profile names a release, the release's packages carry defaults, the
 agent combines the two. No package reads the profile; only the agent does. No package knows about a

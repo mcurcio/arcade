@@ -50,6 +50,11 @@ case $package in
 	arcade-controlblock)
 		"$here/arcade-controlblock/fetch-upstream.sh" "$src/upstream"
 		;;
+	arcade)
+		# The emulator packages carry their own versions, recorded in emulators/modules.json
+		# (docs/emulators.md#versions-and-the-inputs-lock): the metapackage names exactly those.
+		python3 -I "$here/emulator-depends.py" >"$src/debian/emulators.depends"
+		;;
 esac
 
 # Reproducible: the changelog date is the last commit's, or SOURCE_DATE_EPOCH if given.

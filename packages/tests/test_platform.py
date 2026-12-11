@@ -423,12 +423,21 @@ class PackagingTest(unittest.TestCase):
         source, binary = control_fields((PACKAGES / "arcade" / "debian" / "control").read_text())
         self.assertEqual(binary["Architecture"], "all")
         depends = [d.strip() for d in binary["Depends"].split(",")]
-        expected = ["arcade-agent", "arcade-controlblock", "arcade-defaults", "arcade-emulationstation",
-                    "arcade-retroarch", "arcade-runcommand"]
-        self.assertEqual(depends[:-1], [f"{p} (= ${{binary:Version}})" for p in expected])
-        self.assertEqual(depends[-1], "${misc:Depends}")
+        expected = ["arcade-agent", "arcade-controlblock", "arcade-defaults"]
+        self.assertEqual(depends[:3], [f"{p} (= ${{binary:Version}})" for p in expected])
+        # The emulator packages carry their own versions, filled in from emulators/modules.json.
+        self.assertEqual(depends[3:], ["${arcade:Emulators}", "${misc:Depends}"])
         self.assertNotIn("Recommends", binary)
         self.assertNotIn("Suggests", binary)
+
+    def test_metapackage_names_the_emulator_packages_at_their_recorded_versions(self) -> None:
+        depends = load_module("arcade_emulator_depends", PACKAGES / "emulator-depends.py")
+        modules = json.loads((REPO / "emulators" / "modules.json").read_text(encoding="utf-8"))["modules"]
+        recorded = {m["package"]: f"{m['version']}+arcade{m['revision']}" for m in modules}
+        self.assertEqual(
+            depends.depends(),
+            ", ".join(f"{p} (= {recorded[p]})"
+                      for p in ("arcade-emulationstation", "arcade-retroarch", "arcade-runcommand")))
 
     def test_architectures(self) -> None:
         for package, arch in (("arcade-defaults", "all"), ("arcade-controlblock", "arm64")):

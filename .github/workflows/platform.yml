@@ -74,6 +74,8 @@ jobs:
           test "$(dpkg-deb --field "arcade-controlblock_${VERSION}_arm64.deb" Architecture)" = arm64
           test "$(dpkg-deb --field "arcade-defaults_${VERSION}_all.deb" Version)" = "$VERSION"
           dpkg-deb --field "arcade_${VERSION}_all.deb" Depends | grep -F "arcade-controlblock (= $VERSION)"
+          # The emulator packages at exactly emulators/modules.json's versions (docs/platform.md#arcade).
+          dpkg-deb --field "arcade_${VERSION}_all.deb" Depends | grep -F "$(python3 -I "$GITHUB_WORKSPACE/packages/emulator-depends.py")"
           mkdir -p x
           dpkg-deb -x "arcade-controlblock_${VERSION}_arm64.deb" x
           file x/usr/bin/controlblock | grep -F 'ARM aarch64'

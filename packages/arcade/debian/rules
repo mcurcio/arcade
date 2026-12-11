@@ -1,5 +1,12 @@
 #!/usr/bin/make -f
-# arcade, the metapackage (docs/platform.md#arcade). build-deb.sh writes debian/changelog.
+# arcade, the metapackage (docs/platform.md#arcade). build-deb.sh writes debian/changelog and
+# debian/emulators.depends (the emulator packages at their exact versions, from emulators/modules.json).
+
+EMULATORS := $(shell cat debian/emulators.depends)
 
 %:
 	dh $@
+
+override_dh_gencontrol:
+	test -n "$(EMULATORS)"
+	dh_gencontrol -- "-Varcade:Emulators=$(EMULATORS)"

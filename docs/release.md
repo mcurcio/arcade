@@ -178,7 +178,10 @@ job runs it on the assembled directory and the `verify` job on
 `release/apt-check.sh <URL> <keyring> <version>` then lets apt do the same in a Debian trixie
 container (whose apt verifies with `sqv`, as the cabinet's does): the release as the only source,
 the agent's source line, `apt-get update` failing on any warning, and `apt-get download` of every
-package at its listed version, `arcade-agent` at the release's version included. The `repo` job runs
+package at its listed version, `arcade-agent` at the release's version included. It also fails when
+the `arcade` metapackage names an `arcade-*` package at an exact version the release does not hold
+(the emulator packages carry their own versions: [the metapackage](platform.md#arcade)), since no
+cabinet could then install the release. The `repo` job runs
 it against a local HTTP server, the `verify` job against the published release.
 
 ## Testing
