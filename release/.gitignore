@@ -1,0 +1,3 @@
+node_modules/
+# The publish job's downloaded release assets (docs/release.md#publishing).
+assets/
