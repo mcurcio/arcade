@@ -58,8 +58,8 @@ will be. You supply your own over NFS.
 
 ## Building
 
-Everything builds in GitHub Actions on arm64 runners; a pull request runs the checks and publishes a
-preview prerelease. The repository-wide checks run anywhere with Python 3:
+Everything builds in GitHub Actions on arm64 runners: a pull request builds and checks everything a
+release holds, and a merge to `main` publishes the release ([release](docs/release.md)). The repository-wide checks run anywhere with Python 3:
 
 ```bash
 pip install -r scripts/requirements-checks.txt

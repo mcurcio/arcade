@@ -1,9 +1,11 @@
 # The release pipeline (docs/release.md): computes the version, calls each part's reusable workflow,
-# assembles and signs the flat apt repository, builds the image, publishes a GitHub (pre)release and
-# then checks the published release the way apt will read it.
+# assembles and signs the flat apt repository, builds the image and, on main, publishes the GitHub
+# release and then checks it the way apt will read it.
 #
-#   pull request   -> prerelease v0.1.0-pr.<PR>.<run>, packages 0.1.0~pr<PR>.<run>
-#   push to main   -> semantic-release's vX.Y.Z, when the commits since the last release call for one
+#   pull request   -> builds and checks everything at v0.1.0-pr.<PR>.<run> (packages 0.1.0~pr<PR>.<run>);
+#                     publishes nothing
+#   push to main   -> semantic-release's vX.Y.Z, when the commits since the last release call for one;
+#                     a 0.x release is marked as a GitHub prerelease
 name: pipeline
 
 on:
@@ -43,16 +45,15 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       plain: ${{ steps.version.outputs.plain }}
       debian: ${{ steps.version.outputs.debian }}
-      # A pull request from a fork has a read-only token and no secrets: it builds and publishes nothing.
-      publish: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && steps.version.outputs.tag != '' }}
+      # Only main publishes; a pull request's build is checked and kept as workflow artifacts.
+      publish: ${{ github.event_name == 'push' && steps.version.outputs.tag != '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # semantic-release reads every tag.
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: ${{ github.event_name == 'push' }}
-      - if: github.event_name == 'push'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: release/.nvmrc
           cache: npm
@@ -64,6 +65,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
         run: |
+          # With no vX.Y.Z tag semantic-release's first version is 1.0.0; the baseline tag makes it 0.x
+          # (docs/release.md#versions).
+          if ! git tag --list 'v*' --merged HEAD | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::No vX.Y.Z tag on main: push the baseline tag v0.0.0 first (docs/release.md#versions)."
+            exit 1
+          fi
           npm ci --ignore-scripts --no-audit --no-fund
           npx --no-install semantic-release --dry-run
       - id: version
@@ -124,13 +131,14 @@ jobs:
         run: release/assemble-repo.sh "$DEBIAN" "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/debs"
       - name: Sign
         env:
-          # Pull requests always sign with an ephemeral key: a preview image then trusts only its own
-          # preview repository, and no pull request's workflow sees the stable key
-          # (docs/release.md#signing).
+          # A release signs with the stable key, and a pull request with an ephemeral one, so no
+          # pull request's workflow sees the stable key (docs/release.md#signing).
           APT_SIGNING_KEY: ${{ github.event_name == 'push' && secrets.APT_SIGNING_KEY || '' }}
         run: |
+          # A release signed with a one-off key strands every card flashed from it at the next release.
           if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$APT_SIGNING_KEY" ]; then
-            echo "::warning::APT_SIGNING_KEY is not set: this release is signed with an ephemeral key, and only its own image trusts it (docs/release.md#the-stable-signing-key)."
+            echo "::error::APT_SIGNING_KEY is not set: a release must be signed with the stable key (docs/release.md#the-stable-signing-key)."
+            exit 1
           fi
           release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey"
       - name: Verify
@@ -201,8 +209,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # semantic-release reads every tag and pushes the new one.
-          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
-          persist-credentials: ${{ github.event_name == 'push' }}
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apt-repo
@@ -231,25 +238,12 @@ jobs:
           test -f "release/assets/arcade-base-$PLAIN.img.xz"
           test -f release/assets/InRelease
 
-      - name: Publish the prerelease
-        if: github.event_name == 'pull_request'
-        env:
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # Prerelease tags a flashed preview card names (docs/release.md#publishing).
-          KEEP_PRERELEASES: ${{ vars.KEEP_PRERELEASES }}
-        run: |
-          url=$(release/publish-prerelease.sh "$TAG" "$HEAD_SHA" "$PR" release/assets | tail -n 1)
-          echo "### Published [$TAG]($url)" >> "$GITHUB_STEP_SUMMARY"
-
-      - if: github.event_name == 'push'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: release/.nvmrc
           cache: npm
           cache-dependency-path: release/package-lock.json
       - name: Publish the release (semantic-release)
-        if: github.event_name == 'push'
         working-directory: release
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -262,18 +256,22 @@ jobs:
       - id: check
         name: Did the release appear
         run: |
-          if gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"; then
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"; then
             echo "published=true" >> "$GITHUB_OUTPUT"
             # Every gathered file is an asset of the release, under its own name.
-            find release/assets -type f -printf '%f\n' | sort | diff - <(sort "$RUNNER_TEMP/assets.txt")
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            find release/assets -type f -printf '%f\n' | sort | diff - <(jq -r '.assets[].name' "$RUNNER_TEMP/release.json" | sort)
+          else
             # semantic-release publishes nothing when main moved on; the newer run releases instead.
             echo "::notice::$TAG was not published: main has moved on since this run started."
             echo "published=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "the prerelease $TAG is missing" >&2
-            exit 1
           fi
+      - name: Mark a 0.x release as a prerelease
+        if: steps.check.outputs.published == 'true' && startsWith(needs.version.outputs.plain, '0.')
+        # Until 1.0.0 every release is a prerelease (docs/release.md#publishing): semantic-release's
+        # GitHub plugin marks only prerelease branches, so the flag is set here.
+        run: |
+          gh api -X PATCH "repos/$GH_REPO/releases/$(jq -r .id "$RUNNER_TEMP/release.json")" -F prerelease=true \
+            --jq '"prerelease=\(.prerelease) \(.html_url)"' | tee -a "$GITHUB_STEP_SUMMARY"
 
   verify:
     name: verify the published release

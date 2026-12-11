@@ -1,6 +1,6 @@
 # Runbook: the first flash
 
-A step-by-step test of a preview release on a real cabinet: a Raspberry Pi 5 with a petrockblog
+A step-by-step test of a release on a real cabinet: a Raspberry Pi 5 with a petrockblog
 ControlBlock, an SD card, a screen on HDMI, the network and an NFS share holding ROMs. It ends in a
 pass/fail checklist and a list of what to report back. Every value below is a placeholder: replace
 `nas.example`, `/srv/roms`, `admin`, the key and the Wi-Fi name with the cabinet's own, on the card,
@@ -26,11 +26,13 @@ How each part works is in its own page; this runbook only points at them.
 
 ## 1. Pick the release and download it
 
-A pull request publishes a prerelease per pipeline run, tagged `v0.1.0-pr.<PR>.<run>`, and deletes
-the pull request's older ones ([publishing](release.md#publishing)). Use the **newest** prerelease of
-pull request 1: open the repository's Releases page (or
-`gh api repos/mcurcio/arcade/releases --jq '.[0].tag_name'`) and note its exact tag. Call it `<tag>`
-below, and `<version>` the tag without its `v` (`v0.1.0-pr.1.6` gives `0.1.0-pr.1.6`).
+Every merge to `main` that calls for a release publishes one, tagged `vX.Y.Z`, signed with the
+stable key and never deleted ([publishing](release.md#publishing)); until `1.0.0` GitHub shows each
+as a prerelease. Use the newest: open the repository's Releases page (or
+`gh api repos/mcurcio/arcade/releases --jq '[.[] | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))][0].tag_name'`)
+and note its exact tag. Call it `<tag>` below, and `<version>` the tag without its `v` (`v0.1.0`
+gives `0.1.0`). Tags with a `-pr.` suffix are old pull-request builds signed with one-off keys: do
+not flash them.
 
 From that release download two assets:
 
@@ -44,20 +46,9 @@ sha256sum -c arcade-base-<version>.img.xz.sha256                # macOS: shasum 
 
 It must print `arcade-base-<version>.img.xz: OK`. Anything else: download again; do not flash.
 
-If no prerelease is published (a failed run), the same image is the `image` artifact of the
-pipeline run on the Actions tab (a zip holding the `.img.xz` and the `.sha256`). It is useless on its
-own, though: the agent installs everything else from the release's apt repository, which exists only
-in a published release. Flash an image only from a published prerelease.
-
-**Keep the tag alive.** The card trusts only its own prerelease's signing key and installs from its
-URL, so the next push to the pull request deletes that release and every converge of the card then
-fails at `apt-get update`. Before anyone pushes again, keep it:
-
-```bash
-gh variable set KEEP_PRERELEASES -R mcurcio/arcade --body <tag>
-```
-
-and delete the variable once the card is reflashed or moves to a real release.
+A pull request's pipeline run also builds an image (its `image` artifact), but it is useless on a
+cabinet: the agent installs everything else from a published release's apt repository, and a pull
+request publishes none. Flash only a release's image.
 
 ## 2. Flash the card
 
@@ -168,7 +159,7 @@ Fill in:
 
 | Placeholder | What |
 |---|---|
-| `<tag>` | The exact tag you downloaded, `v0.1.0-pr.<PR>.<run>`. Any other tag fails at `apt-get update`. |
+| `<tag>` | The exact tag you downloaded, `vX.Y.Z`. `profile.json.example` already names it. A later release works too: the image trusts the stable key every release is signed with. |
 | `systems` | The systems to install. Add `"n64"` to test the optional Nintendo 64 core. |
 | `nas.example:/srv/roms` | The NFS server and export holding the per-system folders. A server name must resolve on the cabinet's network, else use its address. |
 | `options` | fstab options; drop `vers=4.2` for an NFSv3-only server. |
@@ -295,7 +286,7 @@ directly, unplug and replug its supply if it does not start).
 
 ## Pass/fail checklist
 
-Mirrors the goal: flash a preview image, inject user, password, network and SSH key, boot, converge
+Mirrors the goal: flash a release's image, inject user, password, network and SSH key, boot, converge
 from the profile, and play the systems from NFS.
 
 | # | Check | Pass when |
@@ -347,7 +338,7 @@ Nothing below has run on hardware; each is a reason a check above may fail
 
 ## What CI already proved
 
-On the pipeline run that published the preview: every package builds for arm64 trixie and passes
+On the pipeline run that published the release: every package builds for arm64 trixie and passes
 lintian; the release installs as a cabinet would (`arcade` and eleven cores in one apt transaction
 on arm64 trixie with Raspberry Pi's archive): every package configured, the `arcade` user owning the
 RetroPie configuration, the frontend, ControlBlock, dpkg-repair units and both agent timers

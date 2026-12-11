@@ -16,7 +16,7 @@
       "type": "string"
     },
     "release": {
-      "description": "The GitHub release tag of mcurcio/arcade to install, exactly (v1.4.0, or a preview tag such as v0.1.0-pr.12.34). The agent installs that release's apt repository and downgrades only to exactly this version.",
+      "description": "The GitHub release tag of mcurcio/arcade to install, exactly, such as v1.4.0 (a pull request's build tag such as v0.1.0-pr.12.34 also matches, but is never published). The agent installs that release's apt repository and downgrades only to exactly this version.",
       "type": "string",
       "pattern": "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-pr\\.[1-9][0-9]*\\.[1-9][0-9]*)?$"
     },

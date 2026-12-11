@@ -2,7 +2,6 @@
 
 The repository scripts run for real on dummy .deb files: dpkg-deb builds them, apt-ftparchive indexes
 them, gpg signs and gpgv checks. A missing tool fails the test, naming the tool, rather than skipping.
-publish-prerelease.sh runs against tests/fake_gh.py, which keeps GitHub's releases in a file.
 
     python3 -I -m unittest discover -s release/tests -v
 """
@@ -252,107 +251,6 @@ class NextVersionTest(unittest.TestCase):
         package = json.loads((RELEASE / "package.json").read_text())
         for name, pin in package["devDependencies"].items():
             self.assertRegex(pin, r"^\d+\.\d+\.\d+$", f"{name} is not pinned exactly")
-
-
-class PublishPrereleaseTest(unittest.TestCase):
-    def setUp(self) -> None:
-        require_tools()
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        gh = bin_dir / "gh"
-        gh.write_text(f"#!/bin/sh\nexec {sys.executable} -I {RELEASE / 'tests' / 'fake_gh.py'} \"$@\"\n")
-        gh.chmod(0o755)
-        self.state = self.tmp / "state.json"
-        self.env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_GH_STATE": str(self.state), "GH_REPO": "o/r"}
-        self.assets = self.tmp / "assets"
-        self.assets.mkdir()
-        for name in ("InRelease", "Packages", "arcade-agent_0.1.0.pr12.34_all.deb", "arcade-base-0.1.0-pr.12.34.img.xz"):
-            (self.assets / name).write_text(name)
-
-    def release(self, id_: int, tag: str, draft: bool = False) -> dict:
-        return {"id": id_, "tag_name": tag, "draft": draft, "prerelease": True, "assets": []}
-
-    def publish(self, tag: str, check: bool = True, pr: str = "12") -> subprocess.CompletedProcess[str]:
-        return run(RELEASE / "publish-prerelease.sh", tag, "abc123", pr, self.assets, env=self.env, check=check)
-
-    def write_state(self, releases: list[dict], tags: list[str], **extra: object) -> None:
-        self.state.write_text(json.dumps({"releases": releases, "tags": tags, "calls": [], "next_id": 100, **extra}))
-
-    def read_state(self) -> dict:
-        return json.loads(self.state.read_text())
-
-    def test_publishes_and_keeps_only_the_newest_of_the_pr(self) -> None:
-        self.write_state(
-            [
-                self.release(1, "v0.1.0-pr.12.30"),
-                self.release(2, "v0.1.0-pr.12.31", draft=True),
-                self.release(3, "v0.1.0-pr.13.32"),
-                self.release(4, "v1.0.0"),
-                self.release(5, "v0.1.0-pr.120.1"),
-            ],
-            ["v0.1.0-pr.12.30", "v0.1.0-pr.13.32", "v1.0.0", "v0.1.0-pr.120.1"],
-        )
-        out = self.publish("v0.1.0-pr.12.34").stdout
-        self.assertEqual(out.strip().splitlines()[-1], "https://github.com/o/r/releases/tag/v0.1.0-pr.12.34")
-        state = self.read_state()
-        self.assertEqual(
-            sorted(r["tag_name"] for r in state["releases"]),
-            ["v0.1.0-pr.12.34", "v0.1.0-pr.120.1", "v0.1.0-pr.13.32", "v1.0.0"],
-        )
-        self.assertEqual(sorted(state["tags"]), ["v0.1.0-pr.12.34", "v0.1.0-pr.120.1", "v0.1.0-pr.13.32", "v1.0.0"])
-        new = next(r for r in state["releases"] if r["tag_name"] == "v0.1.0-pr.12.34")
-        self.assertFalse(new["draft"])
-        self.assertTrue(new["prerelease"])
-        self.assertEqual(new["target_commitish"], "abc123")
-        self.assertEqual(sorted(a["name"] for a in new["assets"]), sorted(p.name for p in self.assets.iterdir()))
-        # Assets go up while it is a draft; it is published last.
-        methods = [c[0] for c in state["calls"]]
-        self.assertLess(max(i for i, c in enumerate(state["calls"]) if "assets" in c[1]), methods.index("PATCH"))
-
-    def test_kept_prereleases_survive(self) -> None:
-        self.write_state(
-            [self.release(1, "v0.1.0-pr.12.30"), self.release(2, "v0.1.0-pr.12.31"), self.release(3, "v0.1.0-pr.12.32")],
-            ["v0.1.0-pr.12.30", "v0.1.0-pr.12.31", "v0.1.0-pr.12.32"],
-        )
-        self.env["KEEP_PRERELEASES"] = "v0.1.0-pr.12.30, v0.1.0-pr.12.3"
-        self.publish("v0.1.0-pr.12.34")
-        state = self.read_state()
-        self.assertEqual(sorted(r["tag_name"] for r in state["releases"]), ["v0.1.0-pr.12.30", "v0.1.0-pr.12.34"])
-        self.assertEqual(sorted(state["tags"]), ["v0.1.0-pr.12.30", "v0.1.0-pr.12.34"])
-
-    def test_a_rerun_replaces_its_own_release(self) -> None:
-        self.write_state([self.release(1, "v0.1.0-pr.12.34")], ["v0.1.0-pr.12.34"])
-        self.publish("v0.1.0-pr.12.34")
-        state = self.read_state()
-        self.assertEqual([r["id"] for r in state["releases"]], [100])
-
-    def test_an_older_run_does_not_outlive_a_newer_one(self) -> None:
-        self.write_state([self.release(1, "v0.1.0-pr.12.40")], ["v0.1.0-pr.12.40"])
-        self.publish("v0.1.0-pr.12.34")
-        self.assertEqual([r["tag_name"] for r in self.read_state()["releases"]], ["v0.1.0-pr.12.40"])
-
-    def test_a_renamed_asset_fails(self) -> None:
-        self.write_state([], [], rename={"Packages": "Packages.renamed"})
-        result = self.publish("v0.1.0-pr.12.34", check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("GitHub named Packages as Packages.renamed", result.stderr)
-        # It stays a draft: no tag, nothing a cabinet could install.
-        self.assertEqual(self.read_state()["tags"], [])
-
-    def test_refuses_names_github_would_change(self) -> None:
-        self.write_state([], [])
-        (self.assets / "arcade_0.1.0~pr12.34_all.deb").write_text("x")
-        result = self.publish("v0.1.0-pr.12.34", check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("is not a name GitHub keeps", result.stderr)
-        self.assertEqual(self.read_state()["calls"], [])
-
-    def test_refuses_a_tag_of_another_pr(self) -> None:
-        self.write_state([], [])
-        result = self.publish("v0.1.0-pr.13.34", check=False)
-        self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":

@@ -46,8 +46,8 @@ mmdebstrap:
       for f in arcade.conf user-data meta-data network-config profile.json.example; do
         install -m 0644 "$src/boot-templates/$f" "$1/boot/firmware/$f"
       done
-      # The starter profile names this image's own release: a preview image trusts only its own
-      # prerelease's key (docs/image.md#the-boot-partition).
+      # The starter profile names this image's own release, so that it works copied as it is
+      # (docs/image.md#the-boot-partition).
       sed -i "s/\"release\": \"[^\"]*\"/\"release\": \"v${IGconf_artefact_version}\"/" \
         "$1/boot/firmware/profile.json.example"
       grep -q "\"release\": \"v${IGconf_artefact_version}\"" "$1/boot/firmware/profile.json.example"

@@ -19,10 +19,9 @@ key; everything else arrives through apt when the agent converges. It is built w
    - `network-config`: only for Wi-Fi or a fixed address; wired Ethernet with DHCP needs nothing.
    - `profile.json`: the cabinet's profile ([the profile](profile.md)), for the default
      `arcade.conf`; `profile.json.example` is a start and already names the image's own release.
-     Or point `arcade.conf` at an `http(s)://` URL. A card flashed from a pull request's preview
-     image must name exactly that image's tag (`v0.1.0-pr.<PR>.<run>`): the image trusts only its
-     own prerelease's key, and that prerelease must stay published while the card uses it
-     ([publishing](release.md#publishing)).
+     Or point `arcade.conf` at an `http(s)://` URL. Flash only a published release's image: a pull
+     request's build trusts a one-off key and its tag has no apt repository
+     ([the pipeline](release.md#the-pipeline)).
 4. Boot it with the network connected: first boot converges from the profile.
 
 ## The boot partition

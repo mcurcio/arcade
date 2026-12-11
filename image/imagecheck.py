@@ -270,8 +270,8 @@ def check_boot(boot: Path, version: Version) -> list[str]:
         problems.append("user-data does not start with #cloud-config")
     if (boot / "profile.json").exists():
         problems.append("boot partition carries a profile.json: a cabinet's owner writes it")
-    # Copied as it is, the starter profile must name this image's own release: a preview image trusts
-    # only its own prerelease's key (docs/image.md#the-boot-partition).
+    # The starter profile must name this image's own release, so that it works copied as it is
+    # (docs/image.md#the-boot-partition).
     example = read("profile.json.example")
     if example is not None:
         try:
