@@ -1,0 +1,12 @@
+{
+  "description": "Nintendo 64 through Mupen64Plus-Next: B A Z on the top row (RetroPad Y B L2), L R on the bottom row's outer buttons. The C buttons sit on the right analog stick, which a ControlBlock panel lacks.",
+  "buttons": {
+    "y": "p1.b1",
+    "b": "p1.b2",
+    "l2": "p1.b3",
+    "l": "p1.b4",
+    "r": "p1.b6",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

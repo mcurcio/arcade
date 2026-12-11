@@ -1,0 +1,15 @@
+{
+  "description": "Arcade (FinalBurn Neo, MAME 2003-Plus): the cores' Button 1 to 6 in panel order, top row then bottom row.",
+  "buttons": {
+    "b": "p1.b1",
+    "a": "p1.b2",
+    "y": "p1.b3",
+    "x": "p1.b4",
+    "l": "p1.b5",
+    "r": "p1.b6",
+    "l2": "p1.b7",
+    "r2": "p1.b8",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

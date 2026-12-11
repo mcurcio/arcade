@@ -1,0 +1,13 @@
+{
+  "description": "Six-button fighters (Capcom layout): punches on the top row, kicks on the bottom row, light to heavy.",
+  "buttons": {
+    "y": "p1.b1",
+    "x": "p1.b2",
+    "l": "p1.b3",
+    "b": "p1.b4",
+    "a": "p1.b5",
+    "r": "p1.b6",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

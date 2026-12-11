@@ -1,0 +1,39 @@
+# EmulationStation on tty1 as the frontend user, drawing through KMS/DRM with no X
+# (docs/platform.md#the-frontend). arcade-agent stops and starts it around a converge.
+[Unit]
+Description=arcade frontend (EmulationStation on tty1)
+Documentation=https://github.com/mcurcio/arcade/blob/main/docs/platform.md#the-frontend
+# The ROM shares are mounted (remote-fs.target) before EmulationStation lists the systems.
+After=systemd-user-sessions.service arcade-dpkg-repair.service remote-fs.target
+# tty1 is the frontend's: no login prompt there (the pattern kiosk compositors use). The agent's
+# first-boot message ends by itself on the first converge, before the agent starts the frontend.
+Conflicts=getty@tty1.service
+After=getty@tty1.service arcade-setup-message.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=arcade
+Group=arcade
+SupplementaryGroups=video render input audio
+# A logind session on seat0 (DRM master, input devices, XDG_RUNTIME_DIR for audio).
+PAMName=login
+WorkingDirectory=~
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=SDL_VIDEODRIVER=kmsdrm
+ExecStartPre=-/usr/lib/arcade-defaults/arcade-frontend-prepare
+ExecStart=/usr/bin/emulationstation
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

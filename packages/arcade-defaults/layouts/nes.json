@@ -1,0 +1,9 @@
+{
+  "description": "NES: B then A, left to right on the top row.",
+  "buttons": {
+    "b": "p1.b1",
+    "a": "p1.b2",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

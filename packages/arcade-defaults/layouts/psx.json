@@ -1,0 +1,15 @@
+{
+  "description": "PlayStation: square triangle L1 on the top row, cross circle R1 on the bottom row, L2 R2 on the fourth column (RetroPad Y X L, B A R, L2 R2).",
+  "buttons": {
+    "y": "p1.b1",
+    "x": "p1.b2",
+    "l": "p1.b3",
+    "b": "p1.b4",
+    "a": "p1.b5",
+    "r": "p1.b6",
+    "l2": "p1.b7",
+    "r2": "p1.b8",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}

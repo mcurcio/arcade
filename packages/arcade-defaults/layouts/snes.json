@@ -1,0 +1,13 @@
+{
+  "description": "SNES: Y X L on the top row, B A R on the bottom row.",
+  "buttons": {
+    "y": "p1.b1",
+    "x": "p1.b2",
+    "l": "p1.b3",
+    "b": "p1.b4",
+    "a": "p1.b5",
+    "r": "p1.b6",
+    "select": "p1.coin",
+    "start": "p1.start"
+  }
+}
