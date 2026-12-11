@@ -17,22 +17,26 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 | `release/next-version.sh`, `release/.releaserc.json` | semantic-release's configuration and its version hook |
 | `release/baseline-tag.sh` | The local `v0.0.0` baseline before the first release ([versions](#versions)) |
 | `release/package.json`, `release/package-lock.json`, `release/.nvmrc` | semantic-release and its plugins, pinned; the Node.js major |
+| `.github/actions/semantic-release/action.yml` | Node.js, the baseline tag, then semantic-release or its dry run: what `version` and `publish` run |
 | `release/new-signing-key.sh` | Makes the stable signing key and stores it as a secret |
 
 ## The pipeline
 
-`pipeline.yml` runs on every pull request and every push to `main`:
+`pipeline.yml` runs on every pull request and every push to `main`. Each job starts as soon as the
+jobs it needs are done, so the run's length is its longest chain, not the sum of its steps:
 
-| Job | Runs on | Does |
-|---|---|---|
-| `version` | ubuntu-24.04 | [Computes the version](#versions); decides whether this run publishes |
-| `agent`, `platform` | their workflows | Build their packages at the release's Debian version (`debs-agent`, `debs-platform`) |
-| `emulators` | its workflow | Builds or restores the emulator packages (`debs-emulators`), at their own versions |
-| `key` | ubuntu-24.04 | Makes this run's [signing key](#signing); uploads its public half as `apt-pubkey` (and on a pull request the encrypted `apt-key-handoff`) |
-| `repo` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing), verifies it, has apt read it over HTTP and [installs it as a cabinet does](#the-install-check); uploads `apt-repo` |
-| `image` | its workflow | Beside `repo`, once `agent` and `key` are done: builds the base image with this run's `debs-agent` and `apt-pubkey`; uploads `image` |
-| `publish` | ubuntu-24.04 | On `main` only: [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets |
-| `verify` | ubuntu-24.04-arm | [Verifies the published release](#verifying-a-release) at its download URL |
+| Job | Needs | Runs on | Does |
+|---|---|---|---|
+| `version` | | ubuntu-24.04 | [Computes the version](#versions); decides whether this run publishes |
+| `checks` | | `checks.yml` | Lint (the schema, docs links, actionlint, shellcheck) and every part's unit tests, once per push |
+| `agent`, `platform` | `version` | their workflows | Build their packages at the release's Debian version (`debs-agent`, `debs-platform`); `platform` first checks [the kernel pin](platform.md#the-kernel-pin) |
+| `emulators` | | its workflow | Builds or restores the emulator packages (`debs-emulators`), at their own versions |
+| `key` | `version` | ubuntu-24.04 | Makes this run's [signing key](#signing); uploads its public half as `apt-pubkey` (and on a pull request the encrypted `apt-key-handoff`) |
+| `repo` | `version`, `key`, `agent`, `platform`, `emulators` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing), verifies it, has apt read it over HTTP and [installs it as a cabinet does](#the-install-check); uploads `apt-repo` |
+| `image` | `version`, `agent`, `key` | its workflow | Beside `repo`: builds the base image with this run's `debs-agent` and `apt-pubkey`; uploads `image` |
+| `publish` | `version`, `checks`, `repo`, `image` | ubuntu-24.04 | On `main` only, and never while a check fails: [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets |
+| `verify` | `version`, `publish` | ubuntu-24.04-arm | [Verifies the published release](#verifying-a-release) at its download URL |
+| `ci` | every job above | ubuntu-24.04 | Runs always; fails when any job failed or was cancelled, passes when jobs were skipped |
 
 `key`, `repo` and `image` run whenever there is a version: always on a pull request, and on `main` only when
 semantic-release finds a commit that calls for a release. Without one, `main` still builds the
@@ -47,7 +51,19 @@ job per event would leave one of them skipped on every run, and with it every jo
 A job that must run on every event therefore never needs, directly or through other jobs, a job
 that one event skips.
 
-A newer push to a pull request cancels its older run. Runs on `main` queue instead; a run whose
+`ci` is the one status check a branch rule needs to require. A skipped job passes it, since `key`,
+`repo`, `image`, `publish` and `verify` skip legitimately; an optional emulator module's failure is
+absorbed inside `emulators.yml` ([modules known to fail](emulators.md#modules-known-to-fail)), so
+`emulators` still reads as a success.
+
+`version` runs semantic-release only on `main`, through the composite action
+`.github/actions/semantic-release`, which `publish` uses too: it sets up Node.js (with npm's cache,
+keyed by `release/package-lock.json`), runs `release/baseline-tag.sh` and then semantic-release, so
+the order of the two lives in one place. A pull request's `version` is a shallow checkout and
+`release/version.py` alone.
+
+A newer push to a pull request cancels its older run, `checks` included (it runs inside the
+pipeline's run and so shares its concurrency group). Runs on `main` queue instead; a run whose
 commit is no longer `main`'s head when it reaches `publish` publishes nothing (semantic-release
 refuses to release from a stale branch), and the newer run releases everything since.
 
@@ -70,7 +86,7 @@ Commits since the last `vX.Y.Z` tag on `main` (it ignores any tag with a prerele
 patch, `feat` a minor, `!` or `BREAKING CHANGE:` a major, other types nothing.
 
 **The first release:** with no `vX.Y.Z` tag on `main`, semantic-release's first version would be
-`1.0.0`. Both jobs that run it first run `release/baseline-tag.sh`, which, while `main` has no
+`1.0.0`. The composite action that both jobs run it through first runs `release/baseline-tag.sh`, which, while `main` has no
 release tag, tags `main`'s root commit `v0.0.0` in the job's own checkout (never pushed), so the
 first `feat` releases `0.1.0`. Once a release exists it does nothing; nobody pushes a tag by hand.
 
@@ -246,7 +262,7 @@ the keys: the handoff decrypts, with its passphrase only, to exactly the key who
 `apt-pubkey` holds, and `apt-pubkey` holds no secret packet; with a given key `make-key.sh` exports
 only its public half and refuses `--handoff`; `sign-repo.sh` refuses to sign without a key and with
 a key other than `apt-pubkey`'s. They compare fingerprints, never export bytes. A missing tool
-fails the tests, naming it. `checks.yml` runs them as the `release` entry of its `unit` matrix.
+fails the tests, naming it. `checks.yml` runs them as the `release` step of its `unit` job.
 
 What only CI proves: the parts' real packages in one repository, the image, the upload to GitHub,
 GitHub keeping every asset name, and apt reading the published release on arm64.

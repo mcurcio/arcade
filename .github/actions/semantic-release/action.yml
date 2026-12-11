@@ -1,0 +1,47 @@
+# semantic-release in release/, the one place that runs it (docs/release.md#versions): the local
+# v0.0.0 baseline first, then the pinned tooling from release/package-lock.json. The caller checks out
+# with fetch-depth 0, since semantic-release reads every tag.
+name: semantic-release
+description: Runs release/baseline-tag.sh, then semantic-release (or its dry run) in release/
+
+inputs:
+  dry-run:
+    description: "'true' computes the next version only; 'false' publishes"
+    required: true
+  expected-version:
+    description: The version this run built; release/next-version.sh refuses any other
+    required: false
+    default: ""
+  next-version-file:
+    description: Where release/next-version.sh writes the computed version
+    required: false
+    default: ""
+  token:
+    description: The token semantic-release pushes the tag and makes the release with
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: release/.nvmrc
+        cache: npm
+        cache-dependency-path: release/package-lock.json
+    - name: semantic-release
+      shell: bash
+      working-directory: release
+      env:
+        DRY_RUN: ${{ inputs.dry-run }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        NEXT_VERSION_FILE: ${{ inputs.next-version-file }}
+        EXPECTED_VERSION: ${{ inputs.expected-version }}
+      run: |
+        # Until the first release, a local v0.0.0 makes it 0.1.0 rather than 1.0.0 (docs/release.md#versions).
+        ./baseline-tag.sh
+        npm ci --ignore-scripts --no-audit --no-fund
+        if [ "$DRY_RUN" = true ]; then
+          npx --no-install semantic-release --dry-run
+        else
+          npx --no-install semantic-release
+        fi

@@ -235,7 +235,7 @@ None is known to fail yet: no arm64 build has run. What to expect:
 ```bash
 python3 -I -m unittest discover -s emulators/tests -v   # capture, the configuration tool, pins (CI: checks.yml)
 python3 -I emulators/tools/pins.py check                # the inputs lock
-shellcheck --external-sources emulators/build/*.sh      # CI: checks.yml's shell job
+shellcheck --external-sources emulators/build/*.sh      # CI: checks.yml's lint job
 actionlint                                              # emulators.yml (CI: checks.yml)
 emulators/build/build-module.sh --dry-run lr-fceumm out # the actions a build would run
 ```

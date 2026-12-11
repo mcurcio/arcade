@@ -1,6 +1,7 @@
-# The release pipeline (docs/release.md): computes the version, calls each part's reusable workflow,
-# assembles and signs the flat apt repository, builds the image and, on main, publishes the GitHub
-# release and then checks it the way apt will read it.
+# The release pipeline (docs/release.md#the-pipeline): computes the version, runs the repository-wide
+# checks, calls each part's reusable workflow, makes the signing key, assembles and signs the flat apt
+# repository beside the image build and, on main, publishes the GitHub release and then checks it the
+# way apt will read it. The `ci` job at the end is the one required status check.
 #
 #   pull request   -> builds and checks everything at v0.1.0-pr.<PR>.<run> (packages 0.1.0~pr<PR>.<run>);
 #                     publishes nothing
@@ -53,22 +54,14 @@ jobs:
           # semantic-release reads every tag.
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: ${{ github.event_name == 'push' }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: release/.nvmrc
-          cache: npm
-          cache-dependency-path: release/package-lock.json
+      # A pull request's version needs no Node.js: release/version.py computes it below.
       - name: Compute the next version (semantic-release, dry run)
         if: github.event_name == 'push'
-        working-directory: release
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
-        run: |
-          # Until the first release, a local v0.0.0 makes it 0.1.0 rather than 1.0.0 (docs/release.md#versions).
-          ./baseline-tag.sh
-          npm ci --ignore-scripts --no-audit --no-fund
-          npx --no-install semantic-release --dry-run
+        uses: ./.github/actions/semantic-release
+        with:
+          dry-run: "true"
+          next-version-file: ${{ runner.temp }}/next-version
+          token: ${{ github.token }}
       - id: version
         env:
           PR: ${{ github.event.pull_request.number }}
@@ -86,6 +79,10 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           DEBIAN: ${{ steps.version.outputs.debian }}
         run: echo "### Release ${TAG:-none} (packages ${DEBIAN:-0.0.0~dev})" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Repository-wide lint and every part's unit tests, once per push; publish waits for them.
+  checks:
+    uses: ./.github/workflows/checks.yml
 
   agent:
     needs: version
@@ -250,7 +247,8 @@ jobs:
 
   publish:
     name: publish
-    needs: [version, repo, image]
+    # checks too: a release never goes out while a check fails (docs/release.md#the-pipeline).
+    needs: [version, checks, repo, image]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -295,21 +293,13 @@ jobs:
           test -f "release/assets/arcade-base-$PLAIN.img.xz"
           test -f release/assets/InRelease
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: release/.nvmrc
-          cache: npm
-          cache-dependency-path: release/package-lock.json
       - name: Publish the release (semantic-release)
-        working-directory: release
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/semantic-release
+        with:
+          dry-run: "false"
           # next-version.sh refuses to publish under any version but the one this run built.
-          EXPECTED_VERSION: ${{ needs.version.outputs.plain }}
-        run: |
-          ./baseline-tag.sh
-          npm ci --ignore-scripts --no-audit --no-fund
-          npx --no-install semantic-release
+          expected-version: ${{ needs.version.outputs.plain }}
+          token: ${{ github.token }}
 
       - id: check
         name: Did the release appear
@@ -356,3 +346,34 @@ jobs:
         run: |
           docker run --rm -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
             "$TRIXIE" bash /release/apt-check.sh "$BASE" /key/arcade-archive-keyring.gpg "$DEBIAN"
+
+  # The one status check a branch rule needs to require: it fails when any job failed or was
+  # cancelled, and passes when jobs were skipped as they should be (no version, a pull request's
+  # publish and verify). An optional emulator module's failure is absorbed inside emulators.yml
+  # (docs/release.md#the-pipeline).
+  ci:
+    name: ci
+    needs: [version, checks, agent, platform, emulators, key, repo, image, publish, verify]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      # Each result by name; not toJSON(needs), which would also print the key job's outputs.
+      - name: The jobs' results
+        env:
+          VERSION: ${{ needs.version.result }}
+          CHECKS: ${{ needs.checks.result }}
+          AGENT: ${{ needs.agent.result }}
+          PLATFORM: ${{ needs.platform.result }}
+          EMULATORS: ${{ needs.emulators.result }}
+          KEY: ${{ needs.key.result }}
+          REPO: ${{ needs.repo.result }}
+          IMAGE: ${{ needs.image.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          for job in VERSION CHECKS AGENT PLATFORM EMULATORS KEY REPO IMAGE PUBLISH VERIFY; do echo "$job: ${!job}"; done
+      - name: A job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "::error::A pipeline job failed or was cancelled; its own log says why."
+          exit 1

@@ -374,10 +374,11 @@ units and the package description.
 ## CI
 
 [`.github/workflows/agent.yml`](../.github/workflows/agent.yml), `workflow_call` (input `version`,
-the Debian version) and `workflow_dispatch`: the unit tests, then the `.deb` built on
-`ubuntu-24.04-arm`, checked (version, architecture, the packaged agent validates the example
-profile) and uploaded as the artifact `debs-agent`. The unit tests also run in
-[`checks.yml`](../.github/workflows/checks.yml)'s `unit` matrix.
+the Debian version) and `workflow_dispatch`: the `.deb` built on `ubuntu-24.04-arm`, checked
+(version, architecture, the packaged agent validates the example profile) and uploaded as the
+artifact `debs-agent`. The unit tests run once per push, as the `agent` step of
+[`checks.yml`](../.github/workflows/checks.yml)'s `unit` job, which the pipeline's `publish` waits
+for ([release](release.md#the-pipeline)).
 
 ## Not proven without hardware
 

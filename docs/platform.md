@@ -316,16 +316,18 @@ window) and against the gamepad (button numbers and axes), that every system has
 shader whose files exist, that the example profile's layouts, shaders and theme exist, the
 generated files, the prepare step (seed, merge, leave alone), `power-off` against a fake
 `systemd-inhibit` and `systemctl`, the kernel pin and dpkg's version order, the metapackage's
-dependencies, the units and the pins. They run in [`checks.yml`](../.github/workflows/checks.yml)'s
-`unit` matrix too.
+dependencies, the units and the pins. They run once per push, as the `platform` step of
+[`checks.yml`](../.github/workflows/checks.yml)'s `unit` job, which the pipeline's `publish` waits
+for ([release](release.md#the-pipeline)).
 
 ## CI
 
 [`.github/workflows/platform.yml`](../.github/workflows/platform.yml), `workflow_call` (input
-`version`) and `workflow_dispatch`:
+`version`) and `workflow_dispatch`, one job on `ubuntu-24.04-arm`:
 
-1. the unit tests and the kernel-pin check (`ubuntu-24.04`);
-2. on `ubuntu-24.04-arm`, in a `debian:trixie` container pinned by digest (the cabinet's
+1. the kernel-pin check, first, so a pin that left the archive fails the packages and with them the
+   repository;
+2. in a `debian:trixie` container pinned by digest (the cabinet's
    libraries, not the runner's Ubuntu ones): the three packages built, `lintian --fail-on error`;
    then the packages checked (count, architecture, version, the metapackage's dependency, an
    aarch64 driver binary, the schema copy), installed in a fresh trixie container by

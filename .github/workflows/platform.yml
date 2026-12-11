@@ -1,7 +1,7 @@
-# The platform packages: arcade-controlblock (arm64), arcade-defaults and arcade (all), built in
-# Debian trixie on an arm64 runner, installed in a fresh trixie container, and uploaded as the
-# artifact `debs-platform` (docs/platform.md#ci). Called by pipeline.yml with the release's Debian
-# version; runnable by hand.
+# The platform packages: the kernel-pin check, then arcade-controlblock (arm64), arcade-defaults and
+# arcade (all), built in Debian trixie on an arm64 runner, installed in a fresh trixie container, and
+# uploaded as the artifact `debs-platform` (docs/platform.md#ci); the unit tests run once per push in
+# checks.yml. Called by pipeline.yml with the release's Debian version; runnable by hand.
 name: platform
 
 on:
@@ -29,23 +29,17 @@ env:
   TRIXIE: debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 
 jobs:
-  test:
-    name: unit tests and kernel pin
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: python3 -I -m unittest discover -s packages/tests -v
-      # Fails if the pinned kernel left Raspberry Pi's archive; warns when a newer one is there.
-      - run: python3 -I packages/arcade-controlblock/check-kernel-pin.py
-
   debs:
     name: platform .debs
-    needs: test
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 1
+      # First, so a pinned kernel that left Raspberry Pi's archive fails the packages, and with them the
+      # repository; it warns when a newer one is there (docs/platform.md#the-kernel-pin).
+      - name: The kernel pin
+        run: python3 -I packages/arcade-controlblock/check-kernel-pin.py
       - name: Build in Debian trixie (arm64)
         env:
           VERSION: ${{ inputs.version || '0.0.0~dev' }}

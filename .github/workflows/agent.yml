@@ -1,5 +1,6 @@
-# arcade-agent: unit tests, then arcade-agent_<version>_all.deb as the artifact `debs-agent`
-# (docs/agent.md#ci). Called by pipeline.yml with the release's Debian version; runnable by hand.
+# arcade-agent: arcade-agent_<version>_all.deb as the artifact `debs-agent` (docs/agent.md#ci); its
+# unit tests run once per push in checks.yml. Called by pipeline.yml with the release's Debian
+# version; runnable by hand.
 name: agent
 
 on:
@@ -22,17 +23,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: unit tests
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # The runner's own python3, no pip: the agent is standard library only.
-      - run: python3 -I -m unittest discover -s agent/tests -t agent -v
-
   deb:
     name: arcade-agent .deb
-    needs: test
     # Architecture: all, so any runner builds it; arm64 matches the cabinet and the rest of the pipeline.
     runs-on: ubuntu-24.04-arm
     steps:

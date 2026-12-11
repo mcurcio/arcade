@@ -39,8 +39,9 @@ Each part owns only its paths.
 | `packages/arcade-controlblock/`, `packages/arcade-defaults/`, `packages/arcade/` | Platform and defaults packages | platform |
 | `emulators/` | RetroPie-Setup pin, module list, build and debhelper packaging | emulators |
 | `release/` | apt repository assembly, signing, version computation | release |
-| `.github/workflows/checks.yml` | Lint, unit tests, docs links | foundation (parts add entries) |
-| `.github/workflows/<part>.yml`, `.github/workflows/pipeline.yml` | Each part's reusable workflow; the pipeline that calls them in order | that part; release |
+| `.github/workflows/checks.yml` | Lint, unit tests, docs links; called by `pipeline.yml` | foundation (parts add steps) |
+| `.github/workflows/<part>.yml`, `.github/workflows/pipeline.yml` | Each part's reusable workflow; the pipeline that calls them as a job graph | that part; release |
+| `.github/actions/semantic-release/` | The composite action that runs semantic-release for `pipeline.yml` | release |
 | `docs/<part>.md` | Each part's own documentation | that part |
 
 ## Build and test

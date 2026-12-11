@@ -78,7 +78,7 @@ workflow as a graph of jobs, each starting as soon as what it reads exists
    with the run's key, checks it against `apt-pubkey` and uploads `apt-repo`. The image job downloads
    `apt-pubkey` and `debs-agent`, builds the base image with rpi-image-gen, and uploads `image`
    (`arcade-base-<version>.img.xz` and its `.sha256`).
-4. **Publish**, on a push to `main` only:
+4. **Publish**, on a push to `main` only and only once the repository-wide checks pass:
    semantic-release computes the version from the Conventional Commits and publishes the release
    `vX.Y.Z`, holding the apt repository files and the image, then CI reads it back from its URL as
    apt will. Until `1.0.0` each release is marked as a GitHub prerelease. A pull request stops before
