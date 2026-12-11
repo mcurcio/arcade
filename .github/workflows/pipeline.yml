@@ -65,12 +65,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
         run: |
-          # With no vX.Y.Z tag semantic-release's first version is 1.0.0; the baseline tag makes it 0.x
-          # (docs/release.md#versions).
-          if ! git tag --list 'v*' --merged HEAD | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::No vX.Y.Z tag on main: push the baseline tag v0.0.0 first (docs/release.md#versions)."
-            exit 1
-          fi
+          # Until the first release, a local v0.0.0 makes it 0.1.0 rather than 1.0.0 (docs/release.md#versions).
+          ./baseline-tag.sh
           npm ci --ignore-scripts --no-audit --no-fund
           npx --no-install semantic-release --dry-run
       - id: version
@@ -250,6 +246,7 @@ jobs:
           # next-version.sh refuses to publish under any version but the one this run built.
           EXPECTED_VERSION: ${{ needs.version.outputs.plain }}
         run: |
+          ./baseline-tag.sh
           npm ci --ignore-scripts --no-audit --no-fund
           npx --no-install semantic-release
 

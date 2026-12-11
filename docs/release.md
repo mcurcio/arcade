@@ -14,6 +14,7 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 | `release/verify-repo.sh` | Checks a repository, local or at its release URL, as apt reads it |
 | `release/apt-check.sh` | apt itself, in Debian trixie, reads a repository and downloads every package |
 | `release/next-version.sh`, `release/.releaserc.json` | semantic-release's configuration and its version hook |
+| `release/baseline-tag.sh` | The local `v0.0.0` baseline before the first release ([versions](#versions)) |
 | `release/package.json`, `release/package-lock.json`, `release/.nvmrc` | semantic-release and its plugins, pinned; the Node.js major |
 | `release/new-signing-key.sh` | Makes the stable signing key and stores it as a secret |
 
@@ -66,10 +67,10 @@ version differs from the one the packages were built with. semantic-release read
 Commits since the last `vX.Y.Z` tag on `main` (it ignores any tag with a prerelease suffix): `fix` a
 patch, `feat` a minor, `!` or `BREAKING CHANGE:` a major, other types nothing.
 
-**Before the first release:** with no `v*` tag on `main`, semantic-release's first version is
-`1.0.0`, so the `version` job refuses to run on `main` without one. Push the baseline tag on `main`'s
-first commit once, before the first merge, and the first `feat` releases `0.1.0`:
-`git tag v0.0.0 "$(git rev-list --max-parents=0 origin/main)" && git push origin v0.0.0`.
+**The first release:** with no `vX.Y.Z` tag on `main`, semantic-release's first version would be
+`1.0.0`. Both jobs that run it first run `release/baseline-tag.sh`, which, while `main` has no
+release tag, tags `main`'s root commit `v0.0.0` in the job's own checkout (never pushed), so the
+first `feat` releases `0.1.0`. Once a release exists it does nothing; nobody pushes a tag by hand.
 
 To bump semantic-release or a plugin: change the exact version in `release/package.json`, run
 `npm install` in `release/`, and commit both files with `build(deps): upgrade semantic-release to <x>`.

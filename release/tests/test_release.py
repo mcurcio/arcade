@@ -253,5 +253,35 @@ class NextVersionTest(unittest.TestCase):
             self.assertRegex(pin, r"^\d+\.\d+\.\d+$", f"{name} is not pinned exactly")
 
 
+class BaselineTagTest(unittest.TestCase):
+    """release/baseline-tag.sh: a local v0.0.0 on the root commit until main has a release."""
+
+    def setUp(self) -> None:
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.git("init", "-q", "-b", "main")
+        for n in (1, 2):
+            self.git("commit", "-q", "--allow-empty", "-m", f"feat: {n}")
+
+    def git(self, *args: str) -> str:
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        return run("git", "-C", self.repo, *args, env=env).stdout.strip()
+
+    def baseline(self) -> str:
+        return subprocess.run([str(RELEASE / "baseline-tag.sh")], cwd=self.repo, capture_output=True, text=True,
+                              check=True).stdout
+
+    def test_tags_the_root_commit_without_a_release(self) -> None:
+        self.git("tag", "v0.1.0-pr.1.6")  # a prerelease tag is no release
+        self.baseline()
+        self.assertEqual(self.git("rev-list", "-n1", "v0.0.0"), self.git("rev-list", "--max-parents=0", "HEAD"))
+
+    def test_does_nothing_once_a_release_exists(self) -> None:
+        self.git("tag", "v0.1.0")
+        self.assertIn("nothing to do", self.baseline())
+        self.assertEqual(self.git("tag", "--list", "v0.0.0"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
