@@ -1,0 +1,69 @@
+# arcade-agent: unit tests, then arcade-agent_<version>_all.deb as the artifact `debs-agent`
+# (docs/agent.md#ci). Called by pipeline.yml with the release's Debian version; runnable by hand.
+name: agent
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Debian version of the package (docs/profile.md#release-tags-and-package-versions)
+        type: string
+        required: false
+        default: 0.0.0~dev
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Debian version of the package (docs/profile.md#release-tags-and-package-versions)
+        type: string
+        required: false
+        default: 0.0.0~dev
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # The runner's own python3, no pip: the agent is standard library only.
+      - run: python3 -I -m unittest discover -s agent/tests -t agent -v
+
+  deb:
+    name: arcade-agent .deb
+    needs: test
+    # Architecture: all, so any runner builds it; arm64 matches the cabinet and the rest of the pipeline.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 1
+      - name: Install the build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential debhelper dpkg-dev python3
+      - name: Build
+        env:
+          VERSION: ${{ inputs.version || '0.0.0~dev' }}
+          ARCADE_SKIP_TESTS: "1"
+        run: agent/build-deb.sh "$VERSION" "$RUNNER_TEMP/debs"
+      - name: Check the package
+        env:
+          VERSION: ${{ inputs.version || '0.0.0~dev' }}
+        run: |
+          deb="$RUNNER_TEMP/debs/arcade-agent_${VERSION}_all.deb"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          test "$(dpkg-deb --field "$deb" Version)" = "$VERSION"
+          test "$(dpkg-deb --field "$deb" Architecture)" = all
+          # The packaged agent runs and validates the example profile with its bundled schema.
+          mkdir -p "$RUNNER_TEMP/x"
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/x"
+          PYTHONSAFEPATH=1 python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from arcade_agent.cli import main; sys.exit(main(["check-profile", sys.argv[2]]))' \
+            "$RUNNER_TEMP/x/usr/lib/arcade-agent" examples/profile.example.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debs-agent
+          path: ${{ runner.temp }}/debs/*.deb
+          if-no-files-found: error

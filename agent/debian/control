@@ -1,0 +1,25 @@
+Source: arcade-agent
+Section: admin
+Priority: optional
+Maintainer: arcade <noreply@example.invalid>
+Build-Depends: debhelper-compat (= 13),
+ python3
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/mcurcio/arcade
+Vcs-Browser: https://github.com/mcurcio/arcade/tree/main/agent
+
+Package: arcade-agent
+Architecture: all
+Depends: python3,
+ systemd,
+ nfs-common,
+ apt,
+ ${misc:Depends}
+Description: applies an arcade cabinet's profile
+ arcade-agent reads the cabinet's profile (a JSON file named in
+ /boot/firmware/arcade.conf), installs the arcade release it names from that
+ release's signed apt repository, renders the controls, shaders and theme into
+ RetroArch, runcommand and EmulationStation settings, and mounts the ROM,
+ BIOS, save and media NFS shares. It runs after boot and nightly, only while
+ no game is running. Python 3 standard library only.

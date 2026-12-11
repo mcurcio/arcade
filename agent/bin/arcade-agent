@@ -1,0 +1,10 @@
+#!/usr/bin/python3 -I
+# The arcade-agent command (docs/agent.md#commands). -I: only Debian's python3 and the agent's own
+# package, never a module from the working directory or the environment.
+import sys
+
+sys.path.insert(0, "/usr/lib/arcade-agent")
+
+from arcade_agent.cli import main  # noqa: E402
+
+sys.exit(main())

@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+# arcade-agent (docs/agent.md#the-debian-package). The version comes from debian/changelog, which
+# build-deb.sh writes for each build; nothing in the tree holds a version.
+
+%:
+	dh $@
+
+override_dh_auto_build:
+
+# The unit tests check the agent against the repository's schema and example profile, which are not
+# in this source package; build-deb.sh runs them in the repository before it builds
+# (docs/agent.md#tests).
+override_dh_auto_test:
+
+# Enable the timer, the dpkg repair unit and the first-boot message (deb-systemd-helper also works in
+# the image build's chroot, where systemd is not running), but never start, stop or restart a unit
+# from a maintainer script: the agent itself runs apt, and a postinst restarting arcade-agent.service
+# would wait on the very converge that is installing it.
+override_dh_installsystemd:
+	dh_installsystemd --no-start --no-stop-on-upgrade --no-restart-after-upgrade
