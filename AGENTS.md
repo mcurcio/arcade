@@ -10,6 +10,7 @@ change it, and where each fact is written down. What arcade is and how it works 
 | What it is, licences, the systems and their cores | [README.md](README.md) |
 | The layers, the boot and converge flows, the release flow, who owns what | [docs/architecture.md](docs/architecture.md) |
 | Why it is built this way, the owner's requirements, the rejected alternatives, what hardware must still prove | [docs/decisions/0001-arcade-architecture.md](docs/decisions/0001-arcade-architecture.md) |
+| Why CI is a graph of jobs, its caches and their keys | [docs/decisions/0002-ci-build-graph.md](docs/decisions/0002-ci-build-graph.md) |
 | The profile: every field, the order overrides resolve in, the schema subset, paths on the device | [docs/profile.md](docs/profile.md) |
 | The profile contract itself | [schema/profile.schema.json](schema/profile.schema.json) |
 | Each part: how it works and how to change it | `docs/<part>.md` (agent, image, platform, emulators, release), listed in [docs/README.md](docs/README.md) |

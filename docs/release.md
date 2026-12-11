@@ -23,7 +23,8 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 ## The pipeline
 
 `pipeline.yml` runs on every pull request and every push to `main`. Each job starts as soon as the
-jobs it needs are done, so the run's length is its longest chain, not the sum of its steps:
+jobs it needs are done, so the run's length is its longest chain, not the sum of its steps
+([decision 0002](decisions/0002-ci-build-graph.md) has the graph, the caches and why):
 
 | Job | Needs | Runs on | Does |
 |---|---|---|---|
@@ -164,7 +165,7 @@ kept one day, GitHub's minimum; the passphrase travels only as a job output to t
 job, which masks it, decrypts the key into a shell variable and signs in the same step, so the
 plaintext key never touches a disk. Nothing trusts that key except the same pull request's
 unpublished image artifact. (Without the handoff, `image` would wait for `repo` again, about two to
-three minutes more per pull request.)
+three minutes more per pull request: [decision 0002](decisions/0002-ci-build-graph.md).)
 
 ### Who may read the stable key
 
