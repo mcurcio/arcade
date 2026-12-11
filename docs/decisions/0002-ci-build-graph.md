@@ -1,9 +1,9 @@
 # 0002: The CI build graph
 
-- Status: accepted, 2026-12-11, for the first phase below; the second and third phases are planned.
+- Status: accepted when pull request 2 merges (proposed 2026-12-11), for the first phase below; the second and third phases are planned.
   Amended the same day: the key handoff is withdrawn (the `key` job is gone; see
   [rejected alternatives](#rejected-alternatives)).
-- Deciders: the cabinet's owner.
+- Deciders: the cabinet's owner, by merging pull request 2.
 
 How the pipeline runs today is [release.md#the-pipeline](../release.md#the-pipeline); this record
 says why it is shaped so, what it replaced and what was rejected. The product requirements it keeps
