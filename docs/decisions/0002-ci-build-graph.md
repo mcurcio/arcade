@@ -182,6 +182,10 @@ Measured warm, with nothing a package is built from changed: run 48863345422 too
 push to result, 6 jobs and 6 runner-minutes (`plan`, `lint`, `unit tests`, `repo` 8 s, `image-trust`
 35 s, `ci`). Every other stage hit: the agent, platform and image entries, the emulator set, and the
 platform install, emulator install and repository proofs.
+Measured warm again once `repo` checked every emulator version against the published releases
+([emulators.md#from-a-published-release](../emulators.md#from-a-published-release)): run
+48867491181 took 1 min 18 s from push to result, the same 6 jobs (`repo` 15 s, its released-bytes
+check about 1 s; `image-trust` 28 s).
 
 ## Later phases
 
