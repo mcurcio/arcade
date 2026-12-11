@@ -237,7 +237,7 @@ def check_partitions(sfdisk: dict) -> list[str]:
     return problems
 
 
-def check_boot(boot: Path) -> list[str]:
+def check_boot(boot: Path, version: Version) -> list[str]:
     problems = []
 
     def read(name: str) -> str | None:
@@ -270,6 +270,17 @@ def check_boot(boot: Path) -> list[str]:
         problems.append("user-data does not start with #cloud-config")
     if (boot / "profile.json").exists():
         problems.append("boot partition carries a profile.json: a cabinet's owner writes it")
+    # Copied as it is, the starter profile must name this image's own release: a preview image trusts
+    # only its own prerelease's key (docs/image.md#the-boot-partition).
+    example = read("profile.json.example")
+    if example is not None:
+        try:
+            named = json.loads(example).get("release")
+        except (json.JSONDecodeError, AttributeError):
+            named = None
+            problems.append("profile.json.example is not a JSON object")
+        if named is not None and named != version.tag:
+            problems.append(f"profile.json.example names release {named!r}, expected this image's {version.tag!r}")
     return problems
 
 
@@ -360,7 +371,7 @@ def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
 
 
 def check_image(boot: Path, root: Path, sfdisk: dict, keyring: bytes, version: Version) -> list[str]:
-    return check_partitions(sfdisk) + check_boot(boot) + check_root(root, keyring, version)
+    return check_partitions(sfdisk) + check_boot(boot, version) + check_root(root, keyring, version)
 
 
 # Command line --------------------------------------------------------------------------------------

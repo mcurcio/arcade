@@ -63,6 +63,9 @@ def make_boot(boot: Path) -> None:
     write(boot, "arcade.txt")
     for name in ("arcade.conf", "user-data", "meta-data", "network-config", "profile.json.example"):
         write(boot, name, (TEMPLATES / name).read_text())
+    # What the layer does: the starter profile names the image's own release.
+    example = (TEMPLATES / "profile.json.example").read_text()
+    write(boot, "profile.json.example", re.sub(r'"release": "[^"]*"', f'"release": "{RELEASE}"', example))
 
 
 def make_root(root: Path) -> None:
@@ -304,6 +307,15 @@ class ImageCheckTest(unittest.TestCase):
         (self.root / "etc/systemd/system/multi-user.target.wants/arcade-growfs.service").unlink()
         self.assertProblem("host keys")
         self.assertProblem("arcade-growfs.service is not enabled")
+
+    def test_profile_example_names_the_images_release(self) -> None:
+        write(self.boot, "profile.json.example", (TEMPLATES / "profile.json.example").read_text())
+        self.assertProblem(f"expected this image's '{RELEASE}'")
+
+    def test_layer_writes_the_images_release_into_the_example(self) -> None:
+        layer = (REPO / "image/layer/arcade-base.yaml").read_text()
+        self.assertIn("profile.json.example", layer)
+        self.assertIn('v${IGconf_artefact_version}', layer)
 
     def test_agent_boot_timer_enabled(self) -> None:
         (self.root / "etc/systemd/system/timers.target.wants/arcade-agent-boot.timer").unlink()

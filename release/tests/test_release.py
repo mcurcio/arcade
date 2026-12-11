@@ -311,6 +311,17 @@ class PublishPrereleaseTest(unittest.TestCase):
         methods = [c[0] for c in state["calls"]]
         self.assertLess(max(i for i, c in enumerate(state["calls"]) if "assets" in c[1]), methods.index("PATCH"))
 
+    def test_kept_prereleases_survive(self) -> None:
+        self.write_state(
+            [self.release(1, "v0.1.0-pr.12.30"), self.release(2, "v0.1.0-pr.12.31"), self.release(3, "v0.1.0-pr.12.32")],
+            ["v0.1.0-pr.12.30", "v0.1.0-pr.12.31", "v0.1.0-pr.12.32"],
+        )
+        self.env["KEEP_PRERELEASES"] = "v0.1.0-pr.12.30, v0.1.0-pr.12.3"
+        self.publish("v0.1.0-pr.12.34")
+        state = self.read_state()
+        self.assertEqual(sorted(r["tag_name"] for r in state["releases"]), ["v0.1.0-pr.12.30", "v0.1.0-pr.12.34"])
+        self.assertEqual(sorted(state["tags"]), ["v0.1.0-pr.12.30", "v0.1.0-pr.12.34"])
+
     def test_a_rerun_replaces_its_own_release(self) -> None:
         self.write_state([self.release(1, "v0.1.0-pr.12.34")], ["v0.1.0-pr.12.34"])
         self.publish("v0.1.0-pr.12.34")

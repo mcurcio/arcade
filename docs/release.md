@@ -160,8 +160,15 @@ workflow's `GITHUB_TOKEN` (`contents: write`):
 2. a draft prerelease is created at the pull request's head commit, every asset is uploaded, and the
    draft is published, so the tag appears only with a complete set of assets;
 3. every other release of the same pull request (`v*-pr.<pr>.<run>`), drafts of cancelled runs
-   included, is deleted with its tag; only the newest run's stays. A pull request's last prerelease
-   stays after it closes.
+   included, is deleted with its tag; only the newest run's stays, and every tag named in the
+   repository variable `KEEP_PRERELEASES` (spaces or commas between tags). A pull request's last
+   prerelease stays after it closes.
+
+A card flashed from a preview image trusts only that prerelease's ephemeral key and names that tag
+in its profile, so deleting its prerelease strands it: every converge fails at `apt-get update`
+until it is reflashed. Before pushing to a pull request whose preview is on a card, keep its tag:
+`gh variable set KEEP_PRERELEASES --body v0.1.0-pr.1.4` (and remove the variable when the card is
+reflashed).
 
 On `main`, semantic-release (`@semantic-release/github`) creates the tag and the release and uploads
 every file in `release/assets/` (the same assets). It comments on no issue or pull request.

@@ -8,7 +8,9 @@
 # 2. Creates a draft, uploads every file in <assets-dir> as an asset, then publishes it, so the tag
 #    and a complete set of assets appear together.
 # 3. Keeps only the newest prerelease of the pull request: every other v*-pr.<pr>.<run> release and
-#    its tag is deleted, drafts left by cancelled runs included.
+#    its tag is deleted, drafts left by cancelled runs included, except the tags named in
+#    $KEEP_PRERELEASES (separated by spaces or commas; the repository variable of that name), which a
+#    flashed preview card names and needs (docs/release.md#publishing).
 #
 # Prints the release's html_url on its last line.
 set -euo pipefail
@@ -80,6 +82,10 @@ if [ "$p_tag" != "$tag" ] || [ "$p_draft" != false ] || [ "$p_pre" != true ]; th
 	exit 1
 fi
 
+# Tags kept on request: a preview card trusts only its own prerelease's key, so deleting the
+# prerelease its profile names strands it until a reflash.
+keep=" $(printf '%s' "${KEEP_PRERELEASES:-}" | tr ',' ' ') "
+
 # Keep the newest: this run's, unless a later run of the same pull request already published.
 newest=$run
 lines=$(pr_releases)
@@ -92,6 +98,10 @@ while IFS=$'\t' read -r id old_tag draft; do
 	[ -n "$old_tag" ] || continue
 	old_run=${old_tag##*.}
 	if [ "$old_run" -eq "$newest" ]; then continue; fi
+	if [[ "$keep" == *" $old_tag "* ]]; then
+		echo "publish-prerelease: kept $old_tag (KEEP_PRERELEASES)" >&2
+		continue
+	fi
 	# A later run's draft is that run's work in progress.
 	if [ "$draft" = true ] && [ "$old_run" -gt "$run" ]; then continue; fi
 	delete_release "$id" "$old_tag"

@@ -18,7 +18,11 @@ key; everything else arrives through apt when the agent converges. It is built w
      Imager's OS customisation writes it; by hand, uncomment the example it carries.
    - `network-config`: only for Wi-Fi or a fixed address; wired Ethernet with DHCP needs nothing.
    - `profile.json`: the cabinet's profile ([the profile](profile.md)), for the default
-     `arcade.conf`; `profile.json.example` is a start. Or point `arcade.conf` at an `http(s)://` URL.
+     `arcade.conf`; `profile.json.example` is a start and already names the image's own release.
+     Or point `arcade.conf` at an `http(s)://` URL. A card flashed from a pull request's preview
+     image must name exactly that image's tag (`v0.1.0-pr.<PR>.<run>`): the image trusts only its
+     own prerelease's key, and that prerelease must stay published while the card uses it
+     ([publishing](release.md#publishing)).
 4. Boot it with the network connected: first boot converges from the profile.
 
 ## The boot partition
@@ -32,7 +36,7 @@ What the image ships on `/boot/firmware`, from `image/boot-templates/` and
 | `network-config` | comments only, with a netplan v2 example (Ethernet and Wi-Fi) | the cabinet's owner, or Raspberry Pi Imager |
 | `meta-data` | `dsmode: local`, `instance-id: arcade` | the owner, to make cloud-init run again ([first boot](#first-boot)) |
 | `arcade.conf` | `profile=file:///boot/firmware/profile.json` | the owner ([where the agent reads it](profile.md#where-the-agent-reads-it)) |
-| `profile.json.example` | a minimal profile with generic values | nobody; copy it to `profile.json` |
+| `profile.json.example` | a minimal profile with generic values, naming this image's own release (the layer writes the tag at build time) | nobody; copy it to `profile.json` |
 | `config.txt` | rpi-image-gen's Raspberry Pi 5 settings, ending in `include arcade.txt` | nobody: settings go in `arcade.txt` |
 | `arcade.txt` | empty | `arcade-controlblock` (L1), which owns it once installed |
 | `cmdline.txt`, kernel, device trees, firmware | Raspberry Pi's | their packages |
@@ -151,7 +155,8 @@ fails naming every rule the image breaks:
 - the boot partition holds the Raspberry Pi 5 kernel (`kernel_2712.img`), its device tree and
   `cmdline.txt`; `config.txt` includes `arcade.txt` for every board; `arcade.txt` is empty;
   `arcade.conf` is exactly the default line; `user-data` starts with `#cloud-config` and, like
-  `network-config`, sets nothing; there is no `profile.json`;
+  `network-config`, sets nothing; there is no `profile.json`; `profile.json.example` names the
+  image's own release;
 - installed: `cloud-init`, `rpi-cloud-init-mods`, `cloud-guest-utils`, `openssh-server`,
   `nfs-common`, `network-manager`, `sudo`, `python3`, `linux-image-rpi-2712`, `raspi-firmware`, and
   `arcade-agent` at exactly the release's Debian version

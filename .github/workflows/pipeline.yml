@@ -228,6 +228,8 @@ jobs:
         env:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Prerelease tags a flashed preview card names (docs/release.md#publishing).
+          KEEP_PRERELEASES: ${{ vars.KEEP_PRERELEASES }}
         run: |
           url=$(release/publish-prerelease.sh "$TAG" "$HEAD_SHA" "$PR" release/assets | tail -n 1)
           echo "### Published [$TAG]($url)" >> "$GITHUB_STEP_SUMMARY"
