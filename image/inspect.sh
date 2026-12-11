@@ -4,15 +4,22 @@
 # them, then validates the boot templates' examples with the image's own cloud-init and netplan in a
 # chroot. Needs root, mtools, and an arm64 host for the chroot.
 #
-#   sudo image/inspect.sh <image.img> <keyring.gpg> <release tag>
+#   sudo image/inspect.sh <image.img> <keyring.gpg> <release tag> [<fingerprint>]
+#
+# With a fingerprint (a release: the committed stable key's) it also checks that the image trusts
+# exactly that key and no other arcade keyring.
 set -euo pipefail
 
-if [ $# -ne 3 ]; then
-	echo "usage: inspect.sh <image.img> <keyring.gpg> <release tag>" >&2
+if [ $# -ne 3 ] && [ $# -ne 4 ]; then
+	echo "usage: inspect.sh <image.img> <keyring.gpg> <release tag> [<fingerprint>]" >&2
 	exit 2
 fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 img=$1 keyring=$2 release=$3
+expect=()
+if [ $# -eq 4 ]; then
+	expect=(--expect-fingerprint "$4")
+fi
 
 work=$(mktemp -d)
 loops=()
@@ -53,7 +60,7 @@ cat "$work/boot/cmdline.txt"
 echo "== checks"
 python3 -I "$here/imagecheck.py" check \
 	--boot "$work/boot" --root "$work/root" --sfdisk-json "$work/sfdisk.json" \
-	--keyring "$keyring" --release "$release"
+	--keyring "$keyring" --release "$release" "${expect[@]}"
 
 # The examples the boot templates carry must be valid for the cloud-init and netplan the image runs.
 r="$work/root"

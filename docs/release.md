@@ -18,6 +18,7 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 | `release/package.json`, `release/package-lock.json`, `release/.nvmrc` | semantic-release and its plugins, pinned; the Node.js major |
 | `.github/actions/semantic-release/action.yml` | Node.js, the baseline tag, then semantic-release or its dry run: what `version` and `publish` run |
 | `release/new-signing-key.sh` | Makes the stable signing key and stores it as a secret |
+| `release/keys/arcade-archive-keyring.asc` | The stable key's public half, committed: the one home of its fingerprint ([signing](#signing)) |
 | `release/tools.Dockerfile`, `.github/actions/tools-container/` | The frozen toolchain own packages build in, and the action that loads or builds it ([reproducible bytes](#reproducible-bytes)) |
 
 ## The pipeline
@@ -171,20 +172,34 @@ same file name.
 and the image take). Both go in the `apt-pubkey` artifact and are published as assets. It then checks
 both signatures with `gpgv` and the public key alone.
 
-| Run | Key |
-|---|---|
-| Push to `main` | The stable key from the repository secret `APT_SIGNING_KEY`; the run fails without it |
-| Pull request | Always an ephemeral key |
+| Flavor | Key | Its public half |
+|---|---|---|
+| release (a push to `main`) | The stable key from the repository secret `APT_SIGNING_KEY`, which must have the committed fingerprint; the run fails without it | Committed as [`release/keys/arcade-archive-keyring.asc`](../release/keys/arcade-archive-keyring.asc), its one home: the fingerprint is derived from it wherever it is needed |
+| preview | An ephemeral key, made in the job that signs | Only in the run's `apt-pubkey` |
 
-An ephemeral key is generated in the run (Ed25519, in a temporary GnuPG home that is deleted on
-exit) and only its public half leaves the job. The key is made in `repo`, the job that signs, which is
-why `image` waits for `repo`'s `apt-pubkey`: a pull request has no secret to protect the private key
-on its way to another job, and anything passed between jobs (a job output in a step's `env:` or
-`run:`, an artifact) can be read by anyone in this public repository's logs and artifacts
-([decision 0002](decisions/0002-ci-build-graph.md)). Every repository is signed either way, and an image
-trusts exactly the key its own run baked in. A release signed with a one-off key would strand every
-card flashed from it at the next release, which is why `main` refuses to publish without the stable
-key.
+`sign-repo.sh <repo> <pubkey-dir> --expect-fingerprint <FPR>` is a release's form: it signs only
+with `APT_SIGNING_KEY` and refuses an empty secret, a secret holding more than one key, or any key
+but the one with that fingerprint. Without the flag and without the secret it makes an ephemeral
+key (Ed25519, in a temporary GnuPG home that is deleted on exit) and only its public half leaves the
+job. A preview's key is made in `repo`, the job that signs: a preview has no secret to protect a
+private key on its way to another job, and anything passed between jobs (a job output in a step's
+`env:` or `run:`, an artifact) can be read by anyone in this public repository's logs and artifacts
+([decision 0002](decisions/0002-ci-build-graph.md)). Every repository is signed either way, and an
+image trusts exactly the key of its own run's repository.
+
+The rules: CI never publishes a private key, and no private key is in any artifact, output, cache
+or log. The stable key is read only on a push to `main`, and only by the release's `repo` job: the
+secret is passed by an expression that is empty unless the event is a push to `main` and the plan
+says release. A release signed with a one-off key would strand every card flashed from it at the
+next release, which is why `main` refuses to publish without the stable key.
+
+Guards that keep the committed public key and the secret in step:
+
+- `repo` signs a release with `--expect-fingerprint` of the committed key;
+- a release image bakes the committed key, and its smoke check passes the same fingerprint
+  ([what the smoke check proves](image.md#what-the-smoke-check-proves));
+- `verify` checks that the published `arcade-archive-keyring.gpg` has the committed fingerprint;
+- [the install check](#the-install-check) fails if any arcade package ships a keyring apt trusts.
 
 Pull requests never get the stable key, so nothing a pull request builds can be installed by a
 cabinet that trusts it. A collaborator who can push a branch could still change `pipeline.yml` to read the
@@ -203,8 +218,10 @@ release/new-signing-key.sh
 It generates an Ed25519 key without a passphrase in a temporary GnuPG home, stores the armored
 private key as the repository secret `APT_SIGNING_KEY` (`gh secret set`), and leaves two files in the
 current directory: `arcade-archive-key.secret.asc` (store it offline, then delete it) and
-`arcade-archive-keyring.asc` (the public key). The next release from `main` is signed with it, and
-its image bakes it in. Set it before the first merge to `main`.
+`arcade-archive-keyring.asc` (the public key). Commit the public key as
+`release/keys/arcade-archive-keyring.asc` in the same change: releases sign only with the key whose
+fingerprint that file holds, and their images bake it. The committed key is the one release
+`v0.1.0` published; check its fingerprint against the offline copy (`gpg --show-keys`).
 
 Images trust the key they were built with, so changing the key later means reflashing every cabinet:
 keep the private key backed up.
@@ -259,7 +276,8 @@ agent's apt options and no recommends. It then checks that dpkg configured every
 arcade-retropie-config's trigger), that the frontend, the driver, the repair unit and both agent
 timers are enabled, that `es_systems.cfg` lists the nine required systems, that RetroArch's main
 config includes arcade's base settings first, that `systemd-analyze verify` passes on every
-`arcade*` unit, and that the installed agent validates the example profile against the installed
+`arcade*` unit, that no arcade package ships a file under `/usr/share/keyrings`,
+`/etc/apt/trusted.gpg.d` or `/etc/apt/keyrings`, and that the installed agent validates the example profile against the installed
 schema and renders it (`render --dry-run`). The `repo` job runs it against the same local HTTP
 server, before anything is published. It cannot run a converge (no systemd as PID 1, no mounts, no
 ControlBlock) or show a screen: that is the hardware test's.
@@ -272,7 +290,7 @@ shellcheck release/*.sh
 ```
 
 The tests build dummy `.deb` files with `~` and `+` in their versions, assemble, sign (with an
-ephemeral key and with a given key) and verify them, and check that a tampered package, a tampered
+ephemeral key, with a given key, and refusing a release's wrong or empty key) and verify them, and check that a tampered package, a tampered
 index, a missing package and the wrong key each fail. A missing tool
 fails the tests, naming it. `checks.yml` runs them as the `release` step of its `unit` job.
 

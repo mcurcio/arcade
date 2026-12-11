@@ -166,8 +166,13 @@ fails naming every rule the image breaks:
 - no account has a password (every `/etc/shadow` field is `*`, `!`, `!!` or `!*`; an empty field
   fails), there is no login account besides `arcade`, `arcade`'s home is `/home/arcade`, it has no
   sudo and no SSH keys, and root has no SSH keys;
-- the keyring is byte-for-byte this run's `apt-pubkey`; no apt source names arcade's repository; the
-  hostname is `arcade`.
+- the keyring is byte-for-byte the key it was given; no apt source names arcade's repository; the
+  hostname is `arcade`;
+- with a fourth argument, a fingerprint (`--expect-fingerprint`; a release passes the committed
+  stable key's, [release.md#signing](release.md#signing)): the keyring holds exactly that one
+  primary key, and no other file named `arcade*` sits in `/usr/share/keyrings`,
+  `/etc/apt/trusted.gpg.d` or `/etc/apt/keyrings`. `imagecheck.py fingerprints <keyring>` prints a
+  keyring's fingerprints as gpg does.
 
 Then, in a chroot of the image, it validates the boot templates' examples with the image's own
 tools: the `user-data` example with `cloud-init schema`, the `network-config` example with

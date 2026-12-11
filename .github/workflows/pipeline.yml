@@ -43,6 +43,7 @@ jobs:
       plain: ${{ steps.version.outputs.plain }}
       debian: ${{ steps.version.outputs.debian }}
       epoch: ${{ steps.version.outputs.epoch }}
+      flavor: ${{ steps.version.outputs.flavor }}
       # Only main publishes, and only a release; a preview's build is checked and kept as workflow artifacts.
       publish: ${{ github.event_name == 'push' && steps.version.outputs.flavor == 'release' }}
     steps:
@@ -121,16 +122,18 @@ jobs:
         run: release/assemble-repo.sh "$DEBIAN" "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/debs"
       - name: Sign
         env:
-          # A release signs with the stable key, and a pull request with an ephemeral one, so no
-          # pull request's workflow sees the stable key (docs/release.md#signing).
-          APT_SIGNING_KEY: ${{ github.event_name == 'push' && secrets.APT_SIGNING_KEY || '' }}
+          # Only a release on main signs with the stable key, checked against the committed
+          # fingerprint; every preview signs with an ephemeral key, so no preview's workflow sees the
+          # stable key (docs/release.md#signing).
+          APT_SIGNING_KEY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.flavor == 'release' && secrets.APT_SIGNING_KEY || '' }}
+          FLAVOR: ${{ needs.version.outputs.flavor }}
         run: |
-          # A release signed with a one-off key strands every card flashed from it at the next release.
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$APT_SIGNING_KEY" ]; then
-            echo "::error::APT_SIGNING_KEY is not set: a release must be signed with the stable key (docs/release.md#the-stable-signing-key)."
-            exit 1
+          if [ "$FLAVOR" = release ]; then
+            stable=$(python3 -I image/imagecheck.py fingerprints release/keys/arcade-archive-keyring.asc)
+            release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey" --expect-fingerprint "$stable"
+          else
+            release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey"
           fi
-          release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey"
       - name: Verify
         run: release/verify-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
       - name: apt in Debian trixie reads it (served over HTTP)
@@ -278,6 +281,15 @@ jobs:
         with:
           name: apt-pubkey
           path: ${{ runner.temp }}/apt-pubkey
+      # The published keyring is the committed stable key, which every release image bakes
+      # (docs/release.md#signing).
+      - name: The published keyring is the stable key
+        run: |
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/published.gpg" "${BASE}arcade-archive-keyring.gpg"
+          published=$(python3 -I image/imagecheck.py fingerprints "$RUNNER_TEMP/published.gpg")
+          stable=$(python3 -I image/imagecheck.py fingerprints release/keys/arcade-archive-keyring.asc)
+          echo "published $published, committed $stable"
+          test "$published" = "$stable"
       - name: Signatures and hashes at the release URL
         run: release/verify-repo.sh "$BASE" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
       - name: apt in Debian trixie reads the release

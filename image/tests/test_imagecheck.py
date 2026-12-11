@@ -9,6 +9,7 @@ import importlib.util
 import json
 import re
 import sys
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -345,6 +346,47 @@ class ImageCheckTest(unittest.TestCase):
             (self.boot / "arcade.conf").unlink()
             self.assertEqual(ic.main(argv), 1)
         self.assertIn("FAIL: boot partition has no arcade.conf", out.getvalue())
+
+
+STABLE_ASC = REPO / "release/keys/arcade-archive-keyring.asc"
+
+
+class TrustTest(unittest.TestCase):
+    """--expect-fingerprint: a release image trusts exactly the committed stable key."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.stable = ic.dearmor(STABLE_ASC.read_text())
+        self.fpr = ic.fingerprints(self.stable)[0]
+
+    def test_fingerprint_is_gpgs(self) -> None:
+        # gpg --show-keys on the committed file prints the same 40 digits.
+        shown = subprocess.run(["gpg", "--batch", "--with-colons", "--show-keys", str(STABLE_ASC)],
+                               capture_output=True, text=True, check=True).stdout
+        self.assertEqual([line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:")], [self.fpr])
+
+    def test_exactly_the_expected_key_passes(self) -> None:
+        write(self.root, ic.KEYRING_PATH, self.stable)
+        self.assertEqual(ic.check_trust(self.root, self.stable, self.fpr.lower()), [])
+
+    def test_another_key_or_a_second_key_fails(self) -> None:
+        self.assertTrue(ic.check_trust(self.root, self.stable, "0" * 40))
+        doubled = ic.check_trust(self.root, self.stable + self.stable, self.fpr)
+        self.assertTrue(any("expected exactly" in p for p in doubled), doubled)
+        self.assertTrue(ic.check_trust(self.root, b"not a key", self.fpr))
+
+    def test_another_arcade_keyring_fails(self) -> None:
+        write(self.root, "etc/apt/trusted.gpg.d/arcade-preview.gpg", self.stable)
+        problems = ic.check_trust(self.root, self.stable, self.fpr)
+        self.assertTrue(any("another arcade keyring" in p for p in problems), problems)
+
+    def test_cli_fingerprints(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ic.main(["fingerprints", str(STABLE_ASC)]), 0)
+        self.assertEqual(out.getvalue(), self.fpr + "\n")
 
 
 class ShippedFilesTest(unittest.TestCase):

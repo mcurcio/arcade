@@ -86,6 +86,16 @@ else
 	fail "$main does not include /usr/share/arcade/retroarch/retroarch.cfg before its own keys"
 fi
 
+# No package of the release adds a key apt trusts: a cabinet trusts only the keyring its image baked
+# and its source's Signed-By names (docs/release.md#signing).
+mapfile -t trusted < <(dpkg-query -W -f='${Package}\n' 'arcade*' | xargs -r dpkg -L 2>/dev/null |
+	grep -E '^(/usr/share/keyrings|/etc/apt/trusted\.gpg\.d|/etc/apt/keyrings)/.' || true)
+if [ "${#trusted[@]}" -eq 0 ]; then
+	pass "no arcade package ships a keyring"
+else
+	fail "arcade packages ship keyrings: ${trusted[*]}"
+fi
+
 # Every arcade unit, now that every part is installed. systemd-analyze verify needs no running systemd.
 mapfile -t units < <(find /usr/lib/systemd/system -maxdepth 1 -name 'arcade*' \( -name '*.service' -o -name '*.timer' \) | sort)
 if out=$(systemd-analyze verify "${units[@]}" 2>&1) && [ -z "$out" ]; then

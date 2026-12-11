@@ -185,6 +185,27 @@ class BuildIdTest(unittest.TestCase):
             self.assertTrue(version.is_input(rel), f"{rel} ships in a package but the build id ignores it")
 
 
+def stable_fingerprint() -> str:
+    """The committed stable key's fingerprint (docs/release.md#the-stable-signing-key)."""
+    shown = run("gpg", "--batch", "--with-colons", "--show-keys", RELEASE / "keys" / "arcade-archive-keyring.asc").stdout
+    return next(line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:"))
+
+
+class KeysTest(unittest.TestCase):
+    def test_the_committed_stable_key_is_one_public_ed25519_key(self) -> None:
+        require_tools()
+        path = RELEASE / "keys" / "arcade-archive-keyring.asc"
+        text = path.read_text()
+        self.assertNotIn("PRIVATE KEY", text)
+        shown = run("gpg", "--batch", "--with-colons", "--show-keys", path).stdout
+        self.assertEqual(len([line for line in shown.splitlines() if line.startswith("pub:")]), 1)
+        self.assertRegex(stable_fingerprint(), r"^[0-9A-F]{40}$")
+
+    def test_nothing_under_release_keys_is_private(self) -> None:
+        for path in sorted((RELEASE / "keys").iterdir()):
+            self.assertNotIn("PRIVATE KEY", path.read_text(errors="replace"), path.name)
+
+
 class RepositoryTest(unittest.TestCase):
     """assemble-repo.sh, sign-repo.sh and verify-repo.sh on dummy packages."""
 
@@ -269,6 +290,32 @@ class RepositoryTest(unittest.TestCase):
             shown = run("gpg", "--batch", "--with-colons", "--show-keys", self.pub / name).stdout
             self.assertEqual([line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:")], [fpr])
         self.verify()
+        # The release form: the expected fingerprint signs.
+        out = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", fpr.lower(),
+                  env={"APT_SIGNING_KEY": secret}).stdout
+        self.assertIn(fpr, out)
+
+    def test_a_release_refuses_any_other_key(self) -> None:
+        # docs/release.md#signing: a release signs only with the committed stable fingerprint.
+        home = self.tmp / "gnupg"
+        home.mkdir(mode=0o700)
+        env = {"GNUPGHOME": str(home)}
+        run("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "test key", "ed25519", "sign", "never", env=env)
+        secret = run("gpg", "--batch", "--armor", "--export-secret-keys", env=env).stdout
+        run("gpgconf", "--kill", "all", env=env, check=False)
+        self.assemble()
+        stable = stable_fingerprint()
+        wrong = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", stable,
+                    env={"APT_SIGNING_KEY": secret}, check=False)
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn(f"not the expected {stable}", wrong.stderr)
+        self.assertFalse((self.repo / "InRelease").exists())
+        empty = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", stable,
+                    env={"APT_SIGNING_KEY": ""}, check=False)
+        self.assertEqual(empty.returncode, 1)
+        self.assertIn("needs APT_SIGNING_KEY", empty.stderr)
+        bad = run(RELEASE / "sign-repo.sh", self.repo, self.pub, "--expect-fingerprint", "1234", check=False)
+        self.assertEqual(bad.returncode, 2)
 
     def test_a_tampered_package_fails(self) -> None:
         self.assemble()

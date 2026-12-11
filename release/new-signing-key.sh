@@ -8,7 +8,8 @@
 # The key is made in a temporary GnuPG home that is removed on exit. It leaves two files in the
 # current directory: arcade-archive-key.secret.asc, the private key (store it offline, then delete
 # it: losing it means every cabinet must be reflashed to trust a new key), and
-# arcade-archive-keyring.asc, the public key.
+# arcade-archive-keyring.asc, the public key, which is then committed as
+# release/keys/arcade-archive-keyring.asc: releases sign only with the key it names.
 set -euo pipefail
 repo=${1:-mcurcio/arcade}
 for tool in gpg gh; do
@@ -31,3 +32,4 @@ gpg --batch --armor --export "$fingerprint" >arcade-archive-keyring.asc
 gh secret set APT_SIGNING_KEY --repo "$repo" <arcade-archive-key.secret.asc
 echo "new-signing-key: APT_SIGNING_KEY set on $repo; key $fingerprint"
 echo "new-signing-key: store arcade-archive-key.secret.asc offline, then delete it"
+echo "new-signing-key: commit arcade-archive-keyring.asc as release/keys/arcade-archive-keyring.asc"
