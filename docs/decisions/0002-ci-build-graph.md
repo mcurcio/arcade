@@ -173,6 +173,11 @@ entries and collected the first emulator set: 3 min 54 s from push to result, 23
 runner-minutes (each job rounded up to a minute), of which the 15 module restores were 15 and the
 emulator install test 2.
 
+Measured warm, with nothing a package is built from changed: run 48863345422 took 1 min 15 s from
+push to result, 6 jobs and 6 runner-minutes (`plan`, `lint`, `unit tests`, `repo` 8 s, `image-trust`
+35 s, `ci`). Every other stage hit: the agent, platform and image entries, the emulator set, and the
+platform install, emulator install and repository proofs.
+
 ## Later phases
 
 **Round one's second phase** is done in round two: the release-asset lookup for emulators (decision
