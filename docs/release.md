@@ -7,7 +7,10 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 
 | File | What it does |
 |---|---|
-| `.github/workflows/pipeline.yml` | The pipeline: version, the parts' workflows, repository, image, publish, verify |
+| `.github/workflows/pipeline.yml` | The pipeline: plan, the parts' workflows, repository, image, publish, verify, the warm leg ([the pipeline](#the-pipeline)) |
+| `.github/workflows/repo.yml` | The apt repository job, reusable: assemble, sign, verify, apt check, install check |
+| `release/ci-plan.py` | Every cache key and lookup; the plan of a run ([caches and proofs](#caches-and-proofs)) |
+| `release/fetch-released-deb.py` | An emulator package from a published release, verified ([emulators](emulators.md#from-a-published-release)) |
 | `release/version.py` | A release tag and its Debian version, as `key=value` lines for `$GITHUB_OUTPUT` |
 | `release/assemble-repo.sh` | The flat apt repository from every `.deb` it is given |
 | `release/sign-repo.sh` | `InRelease` and `Release.gpg`, and the public key in both forms |
@@ -23,49 +26,114 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 
 ## The pipeline
 
-`pipeline.yml` runs on every pull request and every push to `main`. Each job starts as soon as the
-jobs it needs are done, so the run's length is its longest chain, not the sum of its steps
-([decision 0002](decisions/0002-ci-build-graph.md) has the graph, the caches and why):
+`pipeline.yml` runs on every pull request, every push to `main`, twice a week on a schedule and by
+hand. Each job starts as soon as the jobs it needs are done, so the run's length is its longest
+chain, not the sum of its steps; and a job whose exact inputs a cache entry or a proof already
+covers is skipped ([caches and proofs](#caches-and-proofs);
+[decision 0002](decisions/0002-ci-build-graph.md) has the graph's history and why):
 
-| Job | Needs | Runs on | Does |
-|---|---|---|---|
-| `version` | | ubuntu-24.04 | [Computes the version](#versions); decides whether this run publishes |
-| `checks` | | `checks.yml` | Lint (the schema, docs links, actionlint, shellcheck) and every part's unit tests, once per push |
-| `agent`, `platform` | `version` | their workflows | Build their packages at the release's Debian version (`debs-agent`, `debs-platform`); `platform` first checks [the kernel pin](platform.md#the-kernel-pin) |
-| `emulators` | | its workflow | Builds or restores the emulator packages, one artifact per module (`debs-emulators-<module>`), at their own versions, then their install test |
-| `repo` | `version`, `agent`, `platform`, `emulators` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing) it with a key it makes or imports, verifies it, has apt read it over HTTP and [installs it as a cabinet does](#the-install-check); uploads `apt-repo` and `apt-pubkey` |
-| `image` | `version`, `agent`, `repo` | its workflow | Builds the base image with this run's `debs-agent` and `repo`'s `apt-pubkey`; uploads `image` |
-| `publish` | `version`, `checks`, `repo`, `image` | ubuntu-24.04 | On `main` only, and never while a check fails: [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets |
-| `verify` | `version`, `publish` | ubuntu-24.04-arm | [Verifies the published release](#verifying-a-release) at its download URL |
-| `ci` | every job above | ubuntu-24.04 | Runs always; fails when any job failed or was cancelled, passes when jobs were skipped |
+| Job | Needs | Runs on | Runs when | Does |
+|---|---|---|---|---|
+| `plan` | | ubuntu-24.04 | always | [Computes the version](#versions) (semantic-release's dry run on a push to `main`), checks the emulator pins, and [plans every stage](#caches-and-proofs): which to run and which exact entries to use |
+| `checks` | | `checks.yml` | always | Lint (the schema, docs links, actionlint, shellcheck), [the kernel pin](platform.md#the-kernel-pin) and every part's unit tests, once per push |
+| `agent`, `platform` | `plan` | their workflows | a release; a preview no entry holds (for `platform`, or whose install check no proof covers) | Build their packages in the [frozen toolchain](#reproducible-bytes); a preview saves them as a cache entry, a release uploads `debs-agent`, `debs-platform` |
+| `emulators` | `plan` | its workflow | always (its jobs gate themselves) | Restores, fetches from a release or builds the modules no cached set holds, collects the set, runs its install test unless a proof covers it ([emulators](emulators.md#how-a-module-is-built)) |
+| `repo` | `plan`, `agent`, `platform`, `emulators` | `repo.yml` | always | [Assembles](#the-apt-repository) every package, [signs](#signing) and verifies it; has apt read it over HTTP and [installs it as a cabinet does](#the-install-check), unless a preview's proof covers exactly these packages; uploads `apt-pubkey` (a preview: `apt-pubkey-preview`) and, for a release, `apt-repo` |
+| `image` | `plan`, `agent` | `image.yml` | a release; a preview no entry holds | Builds and smoke-checks the base image: a release with the committed stable key (uploads `image`), a preview with a placeholder key, saved as a cache entry ([image](image.md#ci)) |
+| `image-trust` | `plan`, `image`, `repo` | `image.yml` | a preview | Writes the run's key into the cached preview image and smoke-checks it again, so the image trusts exactly its own run's key |
+| `publish` | `plan`, `checks`, `repo`, `image`, `emulators` | ubuntu-24.04 | a release on `main` | Checks that the tag is `vX.Y.Z`, then [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets; never while a check fails |
+| `verify` | `plan`, `publish` | ubuntu-24.04-arm | a published release | [Verifies the published release](#verifying-a-release) at its download URL, its keyring the committed stable key |
+| `agent-warm`, `platform-warm`, `repo-warm`, `image-warm` | as their namesakes | their workflows | a release | The release's packages built again as previews (no secret), saved as `main`'s entries and proofs; where an entry of that build id exists, the rebuild must be byte-identical to it |
+| `latest` | | ubuntu-24.04-arm | the schedule | Verifies the latest published release at its URL: `verify-repo.sh`, `apt-check.sh` and `install-check.sh` against today's archives |
+| `ci` | every job above | ubuntu-24.04 | always | Holds every job to the plan (below) |
 
-Every run builds and checks everything: a release at its `vX.Y.Z`, any other run as a preview at
-its build id's version ([versions](#versions)), `main` included when no commit calls for a release.
-`publish` and `verify` run only for a release on `main`: a preview builds and checks everything a release holds, signed with an ephemeral key,
-and keeps it as the run's workflow artifacts (seven days), but publishes nothing. Only a published
-release can be installed: a cabinet's apt source is a release's download URL.
+Every run builds and checks everything a release holds, or finds a proof that this exact build was
+checked: a release at its `vX.Y.Z`, any other run as a preview at its build id's version
+([versions](#versions)), `main` included when no commit calls for a release. `publish` and `verify`
+run only for a release on `main`. A preview publishes nothing and uploads no image; only a published
+release can be installed, since a cabinet's apt source is a release's download URL.
 
-`version` is one job for both events, its steps chosen by the event. GitHub skips a job whose
-ancestors include a skipped job, however far back, unless its own `if` says otherwise; one version
-job per event would leave one of them skipped on every run, and with it every job after `version`.
-A job that must run on every event therefore never needs, directly or through other jobs, a job
-that one event skips.
+`plan` is one job for every event, its steps chosen by the event. GitHub skips a job whose ancestors
+include a skipped job, however far back, unless its own `if` says otherwise. A job that needs a job
+which may be skipped therefore says `if: ${{ !cancelled() && !contains(needs.*.result, 'failure') &&
+... }}`, and reads an entry's key as `needs.<producer>.outputs.key || needs.plan.outputs.<entry>_key`:
+the producer's when it ran, the plan's when it was skipped.
 
-`ci` is the one status check a branch rule needs to require. A skipped job passes it, since `repo`,
-`image`, `publish` and `verify` skip legitimately; an optional emulator module's failure is
-absorbed inside `emulators.yml` ([modules known to fail](emulators.md#modules-known-to-fail)), so
-`emulators` still reads as a success.
+`ci` is the one status check a branch rule needs to require. It reads the plan: `plan`, `checks`,
+`emulators` and `repo` must succeed; a job the plan said to run (`agent`, `platform`, `image`;
+`image-trust` on a preview; `publish` for a release; `verify` once published; the warm jobs for a
+release; `latest` on the schedule) must succeed, since a skip there is a planning bug, not a pass;
+any other job may be skipped but must not fail or be cancelled. An optional emulator module's
+failure is absorbed inside `emulators.yml` ([modules known to fail](emulators.md#modules-known-to-fail)).
 
-`version` runs semantic-release only on `main`, through the composite action
+`plan` runs semantic-release only on a push to `main`, through the composite action
 `.github/actions/semantic-release`, which `publish` uses too: it sets up Node.js (with npm's cache,
 keyed by `release/package-lock.json`), runs `release/baseline-tag.sh` and then semantic-release, so
-the order of the two lives in one place. A pull request's `version` is a shallow checkout and
+the order of the two lives in one place. A preview's `plan` is a shallow checkout and
 `release/version.py` alone.
 
-A newer push to a pull request cancels its older run, `checks` included (it runs inside the
-pipeline's run and so shares its concurrency group). Runs on `main` queue instead; a run whose
-commit is no longer `main`'s head when it reaches `publish` publishes nothing (semantic-release
-refuses to release from a stale branch), and the newer run releases everything since.
+Concurrency: a newer push to a pull request cancels its older run (group `pipeline-pr-<N>`),
+`checks` included (it runs inside the pipeline's run). Runs on `main` queue instead (group
+`pipeline-refs/heads/main`); a run whose commit is no longer `main`'s head when it reaches `publish`
+publishes nothing (semantic-release refuses to release from a stale branch), and the newer run
+releases everything since. The schedule and `workflow_dispatch` share their own group,
+`pipeline-schedule`: GitHub keeps one pending run per group, so a scheduled run never displaces a
+pending release.
+
+"Re-run failed jobs" does not rerun `plan`. A producer whose entry was evicted since the plan looked
+builds it again; a consumer that finds an entry gone fails with "entry `<key>` is gone: use Re-run
+all jobs", which plans afresh.
+
+## Caches and proofs
+
+`release/ci-plan.py` is the one home of every key formula and the only code that looks entries up
+(standard library only). Its rules:
+
+- **Every save is immutable**: an entry is saved once, under `<key>-<run id>-<attempt>`, and never
+  overwritten; a run cancelled mid-save reserves only a key no other run asks for.
+- **Every lookup is by prefix, every restore exact.** The plan asks GitHub's REST API
+  (`GET /repos/{repo}/actions/caches?key=<key>&ref=<scope>&sort=created_at&direction=desc`, with
+  `actions: read`) for the newest entry under `<key>`, and checks each returned entry's `ref` itself.
+  A pull request reads its merge ref's entries, then `main`'s; a run on `main`, `main`'s only, so no
+  pull request can plant an entry that `main` would choose. Consumers restore that exact key with
+  `actions/cache/restore` (no `restore-keys`), check `cache-matched-key` equals it, and each family
+  of entries keeps one fixed `path:`. Since a consumer records the exact entry it used, a key built
+  from exact entry keys names exact bytes. Every job that holds packages prints their SHA-256s in its
+  summary.
+- **A proof** is an entry saved as a job's last step, after its checks passed, holding the tail of
+  the check's log and the entries and SHA-256s it consumed. Its key hashes the exact entries it
+  checked, the code that runs the check (the workflow file whose job earns it, the scripts it runs,
+  `ci-plan.py` itself) and the container it ran in. On a preview a matching proof skips the check, and
+  the summary says "proven by cache key `<exact key>`". A release neither reads nor saves proofs, and
+  an incomplete emulator set earns none.
+- **Scopes.** Entries a pull request saves are invisible to `main` and to other pull requests, so a
+  pull request can fool only itself, and it could rewrite its own workflow anyway. `main` never
+  consumes bytes a pull request built: what a merged pull request built is built again on `main`,
+  unless a published release already holds it ([emulators](emulators.md#from-a-published-release)).
+- **Ageing.** A lookup does not refresh an entry; GitHub evicts an entry after seven idle days or
+  past 10 GB. The schedule (Monday and Thursday, 05:17 UTC) runs a preview on `main` with `force`:
+  every proof ignored, the image rebuilt, every gate re-earned against the live archives, the cached
+  sets, entries and tools restored (which refreshes them), and the latest release verified at its URL.
+
+| Entry | Key (saved with `-<run id>-<attempt>`) | Holds | Saved by | Read by |
+|---|---|---|---|---|
+| tools container | `tools-v1-arm64-<SHA-256 of release/tools.Dockerfile, 16 digits>` | `docker save \| zstd` of the [frozen toolchain](#reproducible-bytes) | the first `agent` or `platform` job that builds it | `agent`, `platform` |
+| agent | `debs-agent-v1-<tag>-<build id>` | the agent `.deb` | `agent`, on a preview | `repo`, `image` |
+| platform | `debs-platform-v1-<tag>-<build id>` | the three platform `.deb`s | `platform`, on a preview | `platform` (install only), `repo` |
+| emulator module | `emulators-v1-<module>-<RetroPie commit, 12>-<version>-<inputs>` | `out/*.deb` | a module's build job, built or fetched ([emulators](emulators.md#how-a-module-is-built)) | the build job |
+| emulator set | `emulators-set-v1-<h(sorted module keys)>` | `<module key>/*.deb` for every module | `collect`, only when every module of the matrix is in it | `install-test`, `repo` |
+| set index | `emulators-set-index-v1-<exact set entry key>` | the set's module keys | `collect`, after the set | `plan` ([the set and its index](emulators.md#the-set-and-its-index)) |
+| platform install proof | `proof-v1-platform-install-<h(platform entry, packages/install-check.sh, TRIXIE, platform.yml, ci-plan.py)>` | the log tail | `platform` | `plan` |
+| emulator install proof | `proof-v1-emulators-install-<h(set entry, emulators/build, emulators/tools and modules.json without tests, TRIXIE, emulators.yml, ci-plan.py)>` | the log tail | `install-test` | `plan` |
+| repository proof | `proof-v1-repo-<h(agent, platform and set entries, release/*.sh, the example profile, Raspberry Pi's archive key, TRIXIE, the Debian version, repo.yml, ci-plan.py)>` | the log tail | `repo` | `plan` |
+| preview image | `image-preview-v1-<h(agent entry, tag, image/ and the schema without tests, the runner, the xz level, image.yml, ci-plan.py)>` | `.img.xz` at `xz -1`, `.sha256`, the smoke log | `image`, after its smoke check | `image-trust` |
+| pip, npm | `actions/setup-python`'s and `actions/setup-node`'s own | the lint tools, semantic-release | those actions | `checks`, `plan`, `publish` |
+
+`h()` is the first 16 hex digits of the SHA-256 of a canonical JSON; a file counts by the SHA-256 of
+its bytes. Not in any key, and accepted on previews only: the Debian and Raspberry Pi OS archives of
+the day and the runner image's version. A release and the schedule always meet them live. The budget
+per generation, of GitHub's 10 GB: modules and the set about 85 MB each, the tools container about
+250 MB, one preview image per distinct agent entry about 250 MB.
 
 ## Versions
 
@@ -90,7 +158,8 @@ the SHA-256 of a canonical JSON (sorted keys) of everything arcade's own package
   version and the epoch, which both come from `version.py`, so it is not an input.
 
 On a pull request it is computed on the merge commit. The same inputs therefore always get the same
-version, which is what lets a preview's packages and image be cached by version. A unit test fails
+version, which is what lets a preview's packages and image be cached by version
+([caches and proofs](#caches-and-proofs)). A unit test fails
 if a file a package ships is one the id ignores. The older form `v0.1.0-pr.<PR>.<run>` stays valid in the schema, since one such tag was
 published, and sorts below every build-id preview.
 
@@ -116,7 +185,7 @@ whenever it is built again (a cache entry evicted, another run). Three things ho
 To move the toolchain (a new trixie point release, a security fix in a build tool), change
 `TRIXIE` or `SNAPSHOT` in that file: every own package then gets a new build id.
 
-On `main`, the `version` job runs semantic-release in dry-run mode; its `verifyRelease` hook,
+On `main`, the `plan` job runs semantic-release in dry-run mode; its `verifyRelease` hook,
 `release/next-version.sh`, writes the version it computed. The `publish` job runs it again for
 real with `EXPECTED_VERSION` set, and the same hook fails the release before any tag is made if the
 version differs from the one the packages were built with. semantic-release reads the Conventional
@@ -228,6 +297,10 @@ keep the private key backed up.
 
 ## Publishing
 
+Before anything else, `publish` checks that the tag is a release's, `vX.Y.Z`: a preview's tag must
+never name a release. (Anyone with write access can still push a tag by hand; a tag ruleset refusing
+`v*-pr.*` is the owner's to add, and the published `v0.1.0-pr.1.6` predates this check.)
+
 On `main`, semantic-release (`@semantic-release/github`) creates the tag and the release and uploads
 every file in `release/assets/`. It comments on no issue or pull request. Releases are never
 deleted: a cabinet's profile names one, and its apt source is that release's download URL.
@@ -251,7 +324,10 @@ checks, fetching every file from the URL exactly as apt builds it: `InRelease`'s
 `Packages` and `Packages.gz` against the signed `Release`, and for every `Packages` entry that its
 `Filename` is a bare asset name and the file at that URL has the listed size and SHA-256. The `repo`
 job runs it on the assembled directory and the `verify` job on
-`https://github.com/mcurcio/arcade/releases/download/<tag>/` after publishing.
+`https://github.com/mcurcio/arcade/releases/download/<tag>/` after publishing; the scheduled
+`latest` job runs it, `apt-check.sh` and [the install check](#the-install-check) on the latest
+published release, with the committed stable key, so drift in Debian's or Raspberry Pi's archive
+that breaks what cabinets install shows within three or four days rather than at the next release.
 
 `release/apt-check.sh <URL> <keyring> <version>` then lets apt do the same in a Debian trixie
 container (whose apt verifies with `sqv`, as the cabinet's does): the release as the only source,
@@ -291,8 +367,13 @@ shellcheck release/*.sh
 
 The tests build dummy `.deb` files with `~` and `+` in their versions, assemble, sign (with an
 ephemeral key, with a given key, and refusing a release's wrong or empty key) and verify them, and check that a tampered package, a tampered
-index, a missing package and the wrong key each fail. A missing tool
-fails the tests, naming it. `checks.yml` runs them as the `release` step of its `unit` job.
+index, a missing package and the wrong key each fail. They also hold the build id to its inputs
+(a shipped file it ignores fails), run `ci-plan.py`'s plan against a fake cache API (an unchanged
+preview proven, a release reading no proof, another scope's entry never taken, a proof of other
+entries no proof) and `fetch-released-deb.py`'s parsing and its refusal of any key but the stable
+one. A missing tool fails the tests, naming it. `checks.yml` runs them as the `release` step of its
+`unit` job.
 
 What only CI proves: the parts' real packages in one repository, the image, the upload to GitHub,
-GitHub keeping every asset name, and apt reading the published release on arm64.
+GitHub keeping every asset name, apt reading the published release on arm64, and the cache API's
+behaviour (prefix and `ref` filtering, exact restores, scopes, idle eviction).

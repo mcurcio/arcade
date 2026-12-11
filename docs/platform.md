@@ -333,8 +333,12 @@ architecture, version, the metapackage's dependency, an aarch64 driver binary, t
 installed in a fresh trixie container (the image `ARG TRIXIE` in that file names) by
 [`install-check.sh`](../packages/install-check.sh) (dependencies resolve, the driver's libraries
 load, the user and its folders, `arcade.txt` written and emptied, the units pass `systemd-analyze
-verify`, the prepare step seeds), and uploaded as the artifact `debs-platform`. The kernel pin is
-checked in `checks.yml` ([the kernel pin](#the-kernel-pin)).
+verify`, the prepare step seeds). A release uploads them as the artifact `debs-platform`; a
+preview saves them as the cache entry `debs-platform-v1-<tag>-<build id>` and, after the install
+check passed, a proof of that check on exactly that entry. The pipeline skips the job while both
+exist, and runs only the install check when the entry exists without its proof
+([release.md#caches-and-proofs](release.md#caches-and-proofs)). The kernel pin is checked in
+`checks.yml` ([the kernel pin](#the-kernel-pin)).
 
 Locally, the arch:all packages build on any Debian with debhelper; the driver's recipe can be
 proven on amd64 by building a copy with `Architecture: amd64` in its `debian/control`.

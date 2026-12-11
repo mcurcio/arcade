@@ -1,7 +1,11 @@
 # The platform packages: arcade-controlblock (arm64), arcade-defaults and arcade (all), built in the
-# frozen Debian trixie toolchain on an arm64 runner, installed in a fresh trixie container, and
-# uploaded as the artifact `debs-platform` (docs/platform.md#ci); the unit tests run once per push in
-# checks.yml. Called by pipeline.yml with the release's Debian version; runnable by hand.
+# frozen Debian trixie toolchain on an arm64 runner, checked, and installed in a fresh trixie
+# container (docs/platform.md#ci); the unit tests run once per push in checks.yml. Called by
+# pipeline.yml, which runs it when no cache entry holds this build id's packages or no proof covers
+# their install check (docs/release.md#caches-and-proofs); runnable by hand.
+#
+# Where the packages go, as in agent.yml: a cache entry (cache-prefix), nowhere after a byte-for-byte
+# comparison (compare-key), or the artifact `debs-platform`.
 name: platform
 
 on:
@@ -17,6 +21,35 @@ on:
         type: string
         required: false
         default: ""
+      tools-key:
+        description: The tools container's exact cache entry key; empty builds it
+        type: string
+        required: false
+        default: ""
+      cache-prefix:
+        description: Save the packages as a cache entry under this prefix (a preview); empty uploads debs-platform
+        type: string
+        required: false
+        default: ""
+      entry-key:
+        description: An entry that already holds this build id's packages; restored instead of built
+        type: string
+        required: false
+        default: ""
+      compare-key:
+        description: An entry of this build id to compare the rebuild with, byte for byte; saves nothing
+        type: string
+        required: false
+        default: ""
+      install:
+        description: "'run' installs the packages; 'hit' when a proof covers them (only with entry-key)"
+        type: string
+        required: false
+        default: run
+    outputs:
+      key:
+        description: The exact cache entry key that holds these packages (empty for an artifact)
+        value: ${{ jobs.debs.outputs.key }}
   workflow_dispatch:
     inputs:
       version:
@@ -24,30 +57,63 @@ on:
         type: string
         required: false
         default: 0.0.0~dev
-      epoch:
-        description: SOURCE_DATE_EPOCH of the build (docs/release.md#reproducible-bytes); empty for the last commit's time
-        type: string
-        required: false
-        default: ""
 
 permissions:
   contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   debs:
     name: platform .debs
     runs-on: ubuntu-24.04-arm
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      VERSION: ${{ inputs.version || '0.0.0~dev' }}
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 1
+          persist-credentials: false
+
+      - if: inputs.entry-key != '' && inputs.compare-key == ''
+        id: entry
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-platform
+          key: ${{ inputs.entry-key }}
+      - id: source
+        name: Restored or to build
+        env:
+          KEY: ${{ inputs.entry-key }}
+          MATCHED: ${{ steps.entry.outputs.cache-matched-key }}
+        run: |
+          if [ -n "$KEY" ] && [ "$MATCHED" = "$KEY" ]; then
+            mkdir -p "$RUNNER_TEMP/debs"
+            cp "$RUNNER_TEMP"/entry-platform/*.deb "$RUNNER_TEMP/debs/"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            # An entry evicted since the plan looked: build it again, the same bytes (docs/release.md#reproducible-bytes).
+            [ -z "$KEY" ] || echo "::warning::entry $KEY is gone; building"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # The frozen Debian trixie toolchain (release/tools.Dockerfile): the driver is built against
       # Debian trixie's libraries, as the cabinet's Raspberry Pi OS has them, not the runner's Ubuntu
       # ones, and the same inputs and epoch give the same bytes (docs/platform.md#ci).
-      - uses: ./.github/actions/tools-container
+      - if: steps.source.outputs.build == 'true'
+        uses: ./.github/actions/tools-container
+        with:
+          key: ${{ inputs.tools-key }}
       - name: Build in the tools container (arm64)
+        if: steps.source.outputs.build == 'true'
         env:
-          VERSION: ${{ inputs.version || '0.0.0~dev' }}
           SOURCE_DATE_EPOCH: ${{ inputs.epoch }}
         run: |
           mkdir -p "$RUNNER_TEMP/debs"
@@ -59,8 +125,6 @@ jobs:
               lintian --fail-on error --tag-display-limit 0 /out/*.deb
               chown -R "$OWNER" /out'
       - name: Check the packages
-        env:
-          VERSION: ${{ inputs.version || '0.0.0~dev' }}
         run: |
           cd "$RUNNER_TEMP/debs"
           ls -l
@@ -78,13 +142,89 @@ jobs:
           dpkg-deb -x "arcade-defaults_${VERSION}_all.deb" x
           cmp x/usr/share/arcade/profile.schema.json "$GITHUB_WORKSPACE/schema/profile.schema.json"
           rm -rf x
+          { echo '### platform packages'; echo '```'; sha256sum ./*.deb; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # Main's warm leg: the same build id built again must be the same bytes (docs/release.md#reproducible-bytes).
+      - if: inputs.compare-key != ''
+        id: compare
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-platform
+          key: ${{ inputs.compare-key }}
+      - if: inputs.compare-key != ''
+        name: Byte-identical to the cached build
+        env:
+          KEY: ${{ inputs.compare-key }}
+          MATCHED: ${{ steps.compare.outputs.cache-matched-key }}
+        run: |
+          [ "$MATCHED" = "$KEY" ] || { echo "::error::entry $KEY is gone: use Re-run all jobs"; exit 1; }
+          diff <(cd "$RUNNER_TEMP/entry-platform" && sha256sum ./*.deb) <(cd "$RUNNER_TEMP/debs" && sha256sum ./*.deb)
+          echo "reproduced: identical to cache key \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - if: inputs.cache-prefix != '' && inputs.compare-key == '' && steps.source.outputs.build == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/entry-platform"
+          cp "$RUNNER_TEMP"/debs/*.deb "$RUNNER_TEMP/entry-platform/"
+      - if: inputs.cache-prefix != '' && inputs.compare-key == '' && steps.source.outputs.build == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-platform
+          key: ${{ inputs.cache-prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - id: key
+        name: The entry consumers restore
+        env:
+          PREFIX: ${{ inputs.cache-prefix }}
+          COMPARE: ${{ inputs.compare-key }}
+          ENTRY: ${{ inputs.entry-key }}
+          BUILT: ${{ steps.source.outputs.build }}
+        run: |
+          if [ -n "$COMPARE" ]; then
+            key=$COMPARE
+          elif [ "$BUILT" = false ]; then
+            key=$ENTRY
+          elif [ -n "$PREFIX" ]; then
+            key="$PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            # A save that was refused warns and goes on; a consumer would then fail far from here.
+            test "$(python3 -I release/ci-plan.py lookup --exact "$key")" = "$key"
+          else
+            key=""
+          fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          if [ -n "$key" ]; then
+            echo "proof=$(python3 -I release/ci-plan.py key proof-platform-install --entry "$key")" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Skipped only when a proof covers exactly these packages (docs/release.md#caches-and-proofs).
       - name: Install in a fresh Debian trixie
+        if: inputs.install == 'run' || steps.source.outputs.build == 'true'
         run: |
           # The bare trixie's one home is release/tools.Dockerfile's ARG TRIXIE.
           trixie=$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)
+          mkdir -p "$RUNNER_TEMP/proof"
           docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/debs:/debs:ro" "$trixie" \
-            sh /src/packages/install-check.sh /debs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+            sh /src/packages/install-check.sh /debs 2>&1 | tee "$RUNNER_TEMP/proof/log"
+      - name: Proven by cache
+        if: inputs.install != 'run' && steps.source.outputs.build == 'false'
+        env:
+          PROOF: ${{ steps.key.outputs.proof }}
+        run: |
+          echo "install check: proven by cache key \`$(python3 -I release/ci-plan.py lookup "$PROOF")\`" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Last, after every check passed, on a preview only: a release reads and writes no proof.
+      - name: The proof
+        if: steps.key.outputs.proof != '' && inputs.cache-prefix != '' && (inputs.install == 'run' || steps.source.outputs.build == 'true')
+        env:
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          { echo "install-check passed on $KEY"; (cd "$RUNNER_TEMP/debs" && sha256sum ./*.deb); tail -n 50 "$RUNNER_TEMP/proof/log"; } > "$RUNNER_TEMP/proof/proof.txt"
+          rm "$RUNNER_TEMP/proof/log"
+      - if: steps.key.outputs.proof != '' && inputs.cache-prefix != '' && (inputs.install == 'run' || steps.source.outputs.build == 'true')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/proof
+          key: ${{ steps.key.outputs.proof }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - if: inputs.cache-prefix == '' && inputs.compare-key == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: debs-platform
           path: ${{ runner.temp }}/debs/*.deb

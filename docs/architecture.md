@@ -63,19 +63,23 @@ particular cabinet.
 ## Releases
 
 Every pull request and every push to `main` runs `pipeline.yml`, which calls each part's reusable
-workflow as a graph of jobs, each starting as soon as what it reads exists
+workflow as a graph of jobs, each starting as soon as what it reads exists and skipped when a cache
+entry or a proof already covers its exact inputs
 ([release.md#the-pipeline](release.md#the-pipeline) has the jobs):
 
-1. **Packages and emulators** build on `ubuntu-24.04-arm`; each job uploads an artifact `debs-<part>`
-   (one per emulator module) holding only `.deb` files. Emulator packages rebuild only when their
-   pin or build recipe changes and are restored from the cache otherwise.
-2. **Repository**: downloads `debs-*`, assembles a flat apt repository with `apt-ftparchive`
-   (`Packages`, `Release`, `InRelease`, `Release.gpg`), signs it, and uploads `apt-repo` and
-   `apt-pubkey` (ASCII-armored and dearmored `.gpg`). Releases sign with the stable key in the
-   repository secret `APT_SIGNING_KEY` and fail without it; a pull request signs with an ephemeral
-   key and never sees the stable one.
-3. **Image**: downloads `apt-pubkey` and `debs-agent`, builds the base image with rpi-image-gen, and
-   uploads `image` (`arcade-base-<version>.img.xz` and its `.sha256`).
+1. **Packages and emulators** build on `ubuntu-24.04-arm`, own packages in a frozen Debian trixie
+   toolchain. A preview keeps them as cache entries named by what they are built from, so an
+   unchanged package is never built again; emulator packages rebuild only when their pin or build
+   recipe changes, and a version a release already holds is taken from that release.
+2. **Repository**: assembles every package into a flat apt repository with `apt-ftparchive`
+   (`Packages`, `Release`, `InRelease`, `Release.gpg`), signs it, checks it with apt and a cabinet's
+   install, and uploads `apt-pubkey` (ASCII-armored and dearmored `.gpg`) and, for a release,
+   `apt-repo`. Releases sign with the stable key in the repository secret `APT_SIGNING_KEY`, whose
+   public half is committed, and fail without it; a preview signs with an ephemeral key and never
+   sees the stable one.
+3. **Image**: builds the base image with rpi-image-gen and `arcade-agent`; a release bakes the
+   committed stable key and uploads `image` (`arcade-base-<version>.img.xz` and its `.sha256`), a
+   preview writes its own run's key into a cached image and uploads nothing.
 4. **Publish**, on a push to `main` only and only once the repository-wide checks pass:
    semantic-release computes the version from the Conventional Commits and publishes the release
    `vX.Y.Z`, holding the apt repository files and the image, then CI reads it back from its URL as

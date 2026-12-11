@@ -1,6 +1,11 @@
-# arcade-agent: arcade-agent_<version>_all.deb as the artifact `debs-agent` (docs/agent.md#ci); its
-# unit tests run once per push in checks.yml. Called by pipeline.yml with the release's Debian
-# version; runnable by hand.
+# arcade-agent: arcade-agent_<version>_all.deb, built in the frozen toolchain (docs/agent.md#ci); its
+# unit tests run once per push in checks.yml. Called by pipeline.yml, which runs it only when no
+# cache entry holds this build id's package (docs/release.md#caches-and-proofs); runnable by hand.
+#
+# Where the package goes: with cache-prefix (a preview) a cache entry `<prefix>-<run>-<attempt>`,
+# whose exact key is the output `key`; with compare-key (main's warm leg) nowhere, after checking
+# that the rebuild is byte-identical to that entry; otherwise (a release, or by hand) the artifact
+# `debs-agent`.
 name: agent
 
 on:
@@ -16,6 +21,25 @@ on:
         type: string
         required: false
         default: ""
+      tools-key:
+        description: The tools container's exact cache entry key; empty builds it
+        type: string
+        required: false
+        default: ""
+      cache-prefix:
+        description: Save the package as a cache entry under this prefix (a preview); empty uploads debs-agent
+        type: string
+        required: false
+        default: ""
+      compare-key:
+        description: An entry of this build id to compare the rebuild with, byte for byte; saves nothing
+        type: string
+        required: false
+        default: ""
+    outputs:
+      key:
+        description: The exact cache entry key that holds this build's package (empty for an artifact)
+        value: ${{ jobs.deb.outputs.key }}
   workflow_dispatch:
     inputs:
       version:
@@ -23,29 +47,35 @@ on:
         type: string
         required: false
         default: 0.0.0~dev
-      epoch:
-        description: SOURCE_DATE_EPOCH of the build (docs/release.md#reproducible-bytes); empty for the last commit's time
-        type: string
-        required: false
-        default: ""
 
 permissions:
   contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   deb:
     name: arcade-agent .deb
     # Architecture: all, so any runner builds it; arm64 matches the cabinet and the rest of the pipeline.
     runs-on: ubuntu-24.04-arm
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      VERSION: ${{ inputs.version || '0.0.0~dev' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 1
+          persist-credentials: false
       # The frozen toolchain, so the same inputs and epoch give the same bytes (docs/agent.md#ci).
       - uses: ./.github/actions/tools-container
+        with:
+          key: ${{ inputs.tools-key }}
       - name: Build in the tools container
         env:
-          VERSION: ${{ inputs.version || '0.0.0~dev' }}
           SOURCE_DATE_EPOCH: ${{ inputs.epoch }}
         run: |
           mkdir -p "$RUNNER_TEMP/debs"
@@ -53,8 +83,6 @@ jobs:
             -v "$PWD:/src:ro" -v "$RUNNER_TEMP/debs:/out" -w /src arcade-tools \
             sh -euc 'agent/build-deb.sh "$VERSION" /out; chown -R "$OWNER" /out'
       - name: Check the package
-        env:
-          VERSION: ${{ inputs.version || '0.0.0~dev' }}
         run: |
           deb="$RUNNER_TEMP/debs/arcade-agent_${VERSION}_all.deb"
           dpkg-deb --info "$deb"
@@ -66,7 +94,52 @@ jobs:
           dpkg-deb -x "$deb" "$RUNNER_TEMP/x"
           PYTHONSAFEPATH=1 python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from arcade_agent.cli import main; sys.exit(main(["check-profile", sys.argv[2]]))' \
             "$RUNNER_TEMP/x/usr/lib/arcade-agent" examples/profile.example.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          { echo '### arcade-agent'; echo '```'; (cd "$RUNNER_TEMP/debs" && sha256sum ./*.deb); echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # Main's warm leg: the same build id built again must be the same bytes (docs/release.md#reproducible-bytes).
+      - if: inputs.compare-key != ''
+        id: compare
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-agent
+          key: ${{ inputs.compare-key }}
+      - if: inputs.compare-key != ''
+        name: Byte-identical to the cached build
+        env:
+          KEY: ${{ inputs.compare-key }}
+          MATCHED: ${{ steps.compare.outputs.cache-matched-key }}
+        run: |
+          [ "$MATCHED" = "$KEY" ] || { echo "::error::entry $KEY is gone: use Re-run all jobs"; exit 1; }
+          diff <(cd "$RUNNER_TEMP/entry-agent" && sha256sum ./*.deb) <(cd "$RUNNER_TEMP/debs" && sha256sum ./*.deb)
+          echo "reproduced: identical to cache key \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - if: inputs.cache-prefix != '' && inputs.compare-key == ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/entry-agent"
+          cp "$RUNNER_TEMP"/debs/*.deb "$RUNNER_TEMP/entry-agent/"
+      - if: inputs.cache-prefix != '' && inputs.compare-key == ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/entry-agent
+          key: ${{ inputs.cache-prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - id: key
+        name: The entry consumers restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          PREFIX: ${{ inputs.cache-prefix }}
+          COMPARE: ${{ inputs.compare-key }}
+        run: |
+          if [ -n "$COMPARE" ]; then
+            echo "key=$COMPARE" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PREFIX" ]; then
+            key="$PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            # A save that was refused warns and goes on; a consumer would then fail far from here.
+            test "$(python3 -I release/ci-plan.py lookup --exact "$key")" = "$key"
+            echo "key=$key" >> "$GITHUB_OUTPUT"
+          fi
+      - if: inputs.cache-prefix == '' && inputs.compare-key == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: debs-agent
           path: ${{ runner.temp }}/debs/*.deb

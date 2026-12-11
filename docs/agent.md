@@ -377,8 +377,11 @@ units and the package description.
 the Debian version, and `epoch`, the build's `SOURCE_DATE_EPOCH`) and `workflow_dispatch`: the
 `.deb` built on `ubuntu-24.04-arm` in the frozen trixie toolchain
 ([reproducible bytes](release.md#reproducible-bytes)), checked
-(version, architecture, the packaged agent validates the example profile) and uploaded as the
-artifact `debs-agent`. The unit tests run once per push, as the `agent` step of
+(version, architecture, the packaged agent validates the example profile). A release uploads it as
+the artifact `debs-agent`; a preview saves it as the cache entry `debs-agent-v1-<tag>-<build id>`,
+and the pipeline skips the job while that entry exists. On a skipped build the example profile's
+check is covered by the repository job's install check, or its proof, which hashes the example
+([release.md#caches-and-proofs](release.md#caches-and-proofs)). The unit tests run once per push, as the `agent` step of
 [`checks.yml`](../.github/workflows/checks.yml)'s `unit` job, which the pipeline's `publish` waits
 for ([release](release.md#the-pipeline)).
 

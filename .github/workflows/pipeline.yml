@@ -1,26 +1,43 @@
-# The release pipeline (docs/release.md#the-pipeline): computes the version, runs the repository-wide
-# checks, calls each part's reusable workflow, makes the signing key, assembles and signs the flat apt
-# repository beside the image build and, on main, publishes the GitHub release and then checks it the
-# way apt will read it. The `ci` job at the end is the one required status check.
+# The release pipeline (docs/release.md#the-pipeline): plans every stage from content-addressed cache
+# keys (release/ci-plan.py), runs the repository-wide checks, calls each part's reusable workflow for
+# what no cache entry or proof covers, assembles and signs the flat apt repository, and, for a
+# release on main, publishes the GitHub release and then checks it the way apt will read it. The
+# `ci` job at the end is the one required status check.
 #
-#   pull request   -> builds and checks everything at the preview v0.1.0-pr.c<build id> (packages
-#                     0.1.0~prc<build id>); publishes nothing
-#   push to main   -> semantic-release's vX.Y.Z, when the commits since the last release call for one;
-#                     a 0.x release is marked as a GitHub prerelease
+#   pull request   -> a preview: builds and checks everything at v0.1.0-pr.c<build id> (packages
+#                     0.1.0~prc<build id>), reusing what cache entries and proofs cover; publishes nothing
+#   push to main   -> a release (semantic-release's vX.Y.Z, a 0.x marked as a GitHub prerelease) when
+#                     the commits since the last release call for one, built and checked in full, and
+#                     the same packages warmed as previews for the next runs; else a preview
+#   schedule       -> a preview on main that re-earns every proof against the live archives, and the
+#                     latest release verified at its URL; publishes nothing
 name: pipeline
 
 on:
   pull_request:
   push:
     branches: [main]
+  # Twice a week, so no entry reaches GitHub's seven idle days between refreshes (docs/release.md#caches-and-proofs).
+  schedule:
+    - cron: "17 5 * * 1,4"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Re-earn every proof, as the schedule does
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  # ci-plan.py looks cache entries up through the REST API.
+  actions: read
 
 # A newer push to a pull request cancels its older run; main's runs queue, and a run whose commit is
-# no longer main's head publishes nothing (docs/release.md#publishing).
+# no longer main's head publishes nothing (docs/release.md#publishing). The schedule has a group of
+# its own: GitHub keeps one pending run per group, and a scheduled run must never displace a pending
+# release.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('pipeline-pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && format('pipeline-{0}', github.ref) || 'pipeline-schedule') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -28,31 +45,59 @@ defaults:
     shell: bash
 
 jobs:
-  # One job for both events, with steps chosen by the event, rather than one job per event: a job
-  # whose ancestors include a skipped job is itself skipped unless its `if` says otherwise, so a
-  # skipped version job would silently skip every job after it (docs/release.md#the-pipeline).
-  version:
-    name: version
+  # One job for every event: a job whose ancestors include a skipped job is itself skipped unless its
+  # `if` says otherwise (docs/release.md#the-pipeline).
+  plan:
+    name: plan
     runs-on: ubuntu-24.04
-    # semantic-release checks that it may push the tag even in a dry run; on a pull request no step
-    # uses the token, and the publish job needs the same permission anyway.
+    # semantic-release checks that it may push the tag even in a dry run.
     permissions:
       contents: write
+      actions: read
     outputs:
+      flavor: ${{ steps.version.outputs.flavor }}
       tag: ${{ steps.version.outputs.tag }}
       plain: ${{ steps.version.outputs.plain }}
       debian: ${{ steps.version.outputs.debian }}
       epoch: ${{ steps.version.outputs.epoch }}
-      flavor: ${{ steps.version.outputs.flavor }}
-      # Only main publishes, and only a release; a preview's build is checked and kept as workflow artifacts.
-      publish: ${{ github.event_name == 'push' && steps.version.outputs.flavor == 'release' }}
+      preview_tag: ${{ steps.version.outputs.preview_tag }}
+      preview_debian: ${{ steps.version.outputs.preview_debian }}
+      preview_epoch: ${{ steps.version.outputs.preview_epoch }}
+      # Only main publishes, and only a release.
+      publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.version.outputs.flavor == 'release' }}
+      tools_key: ${{ steps.plan.outputs.tools_key }}
+      agent: ${{ steps.plan.outputs.agent }}
+      agent_prefix: ${{ steps.plan.outputs.agent_prefix }}
+      agent_key: ${{ steps.plan.outputs.agent_key }}
+      platform: ${{ steps.plan.outputs.platform }}
+      platform_prefix: ${{ steps.plan.outputs.platform_prefix }}
+      platform_key: ${{ steps.plan.outputs.platform_key }}
+      platform_install: ${{ steps.plan.outputs.platform_install }}
+      misses: ${{ steps.plan.outputs.misses }}
+      build: ${{ steps.plan.outputs.build }}
+      collect: ${{ steps.plan.outputs.collect }}
+      set_key: ${{ steps.plan.outputs.set_key }}
+      old_set_key: ${{ steps.plan.outputs.old_set_key }}
+      install_test: ${{ steps.plan.outputs.install_test }}
+      repo_checks: ${{ steps.plan.outputs.repo_checks }}
+      image: ${{ steps.plan.outputs.image }}
+      image_key: ${{ steps.plan.outputs.image_key }}
+      warm_agent_prefix: ${{ steps.plan.outputs.warm_agent_prefix }}
+      warm_agent_key: ${{ steps.plan.outputs.warm_agent_key }}
+      warm_platform_prefix: ${{ steps.plan.outputs.warm_platform_prefix }}
+      warm_platform_key: ${{ steps.plan.outputs.warm_platform_key }}
+      warm_platform_install: ${{ steps.plan.outputs.warm_platform_install }}
+      warm_repo_checks: ${{ steps.plan.outputs.warm_repo_checks }}
+      warm_image: ${{ steps.plan.outputs.warm_image }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # semantic-release reads every tag.
+          # semantic-release reads every tag; the build id needs only the checkout.
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: ${{ github.event_name == 'push' }}
-      # A pull request's version needs no Node.js: release/version.py computes it below.
       - name: Compute the next version (semantic-release, dry run)
         if: github.event_name == 'push'
         uses: ./.github/actions/semantic-release
@@ -60,7 +105,7 @@ jobs:
           dry-run: "true"
           next-version-file: ${{ runner.temp }}/next-version
           token: ${{ github.token }}
-      # A preview's version is its build id's (docs/release.md#versions).
+      # A release's version from semantic-release; a preview's from its build id (docs/release.md#versions).
       - id: version
         env:
           NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
@@ -71,134 +116,131 @@ jobs:
           else
             python3 -I release/version.py plan | tee -a "$GITHUB_OUTPUT"
           fi
-      - env:
+      # A recipe or pin change without a version bump fails here, before anything builds
+      # (docs/emulators.md#versions-and-the-inputs-lock).
+      - run: python3 -I emulators/tools/pins.py check
+      # The newest set an index names, for the modules a changed matrix lacks (docs/emulators.md#the-set-and-its-index).
+      - id: index
+        run: python3 -I release/ci-plan.py index | tee -a "$GITHUB_OUTPUT"
+      - id: restore-index
+        if: steps.index.outputs.key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/set-index
+          key: ${{ steps.index.outputs.key }}
+      - id: plan
+        name: Plan every stage (release/ci-plan.py)
+        env:
+          FLAVOR: ${{ steps.version.outputs.flavor }}
           TAG: ${{ steps.version.outputs.tag }}
           DEBIAN: ${{ steps.version.outputs.debian }}
-        run: echo "### Version $TAG (packages $DEBIAN)" | tee -a "$GITHUB_STEP_SUMMARY"
+          ID: ${{ steps.version.outputs.id }}
+          PREVIEW_TAG: ${{ steps.version.outputs.preview_tag }}
+          PREVIEW_DEBIAN: ${{ steps.version.outputs.preview_debian }}
+          INDEX: ${{ steps.index.outputs.key }}
+          OLD_SET: ${{ steps.index.outputs.set }}
+          MATCHED: ${{ steps.restore-index.outputs.cache-matched-key }}
+          FORCE: ${{ github.event_name == 'schedule' || inputs.force == true }}
+        run: |
+          args=()
+          [ "$FORCE" = true ] && args+=(--force)
+          # An index evicted since it was listed only means more modules to restore or build.
+          if [ -n "$INDEX" ] && [ "$MATCHED" = "$INDEX" ]; then
+            args+=(--index-modules "$RUNNER_TEMP/set-index/modules.json" --old-set "$OLD_SET")
+          fi
+          printf '### Version %s (%s, packages %s)\n\n' "$TAG" "$FLAVOR" "$DEBIAN" >> "$GITHUB_STEP_SUMMARY"
+          python3 -I release/ci-plan.py plan "${args[@]}" > "$RUNNER_TEMP/plan" 2>> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/plan"
 
-  # Repository-wide lint and every part's unit tests, once per push; publish waits for them.
+  # Repository-wide lint, the kernel pin and every part's unit tests, once per push; publish waits for them.
   checks:
     uses: ./.github/workflows/checks.yml
 
+  # A job that needs a job which may be skipped says so in its `if` (docs/release.md#the-pipeline).
   agent:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.agent == 'run'
     uses: ./.github/workflows/agent.yml
     with:
-      version: ${{ needs.version.outputs.debian }}
-      epoch: ${{ needs.version.outputs.epoch }}
+      version: ${{ needs.plan.outputs.debian }}
+      epoch: ${{ needs.plan.outputs.epoch }}
+      tools-key: ${{ needs.plan.outputs.tools_key }}
+      cache-prefix: ${{ needs.plan.outputs.agent_prefix }}
 
   platform:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.platform == 'run'
     uses: ./.github/workflows/platform.yml
     with:
-      version: ${{ needs.version.outputs.debian }}
-      epoch: ${{ needs.version.outputs.epoch }}
+      version: ${{ needs.plan.outputs.debian }}
+      epoch: ${{ needs.plan.outputs.epoch }}
+      tools-key: ${{ needs.plan.outputs.tools_key }}
+      cache-prefix: ${{ needs.plan.outputs.platform_prefix }}
+      entry-key: ${{ needs.plan.outputs.platform_key }}
+      install: ${{ needs.plan.outputs.platform_install }}
 
   # Emulator packages carry their own <upstream>+arcade<N> versions, not the release's.
   emulators:
+    needs: plan
     uses: ./.github/workflows/emulators.yml
+    with:
+      flavor: ${{ needs.plan.outputs.flavor }}
+      misses: ${{ needs.plan.outputs.misses }}
+      set-key: ${{ needs.plan.outputs.set_key }}
+      old-set-key: ${{ needs.plan.outputs.old_set_key }}
+      install: ${{ needs.plan.outputs.install_test }}
 
   repo:
-    name: apt repository
-    needs: [version, agent, platform, emulators]
-    if: needs.version.outputs.tag != ''
-    # arm64, as the cabinet: the apt check below downloads every package for its own architecture.
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - name: Install the tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends apt-utils dpkg-dev gnupg gpgv
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: debs-*
-          path: ${{ runner.temp }}/debs
-      - name: Assemble
-        env:
-          DEBIAN: ${{ needs.version.outputs.debian }}
-        run: release/assemble-repo.sh "$DEBIAN" "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/debs"
-      - name: Sign
-        env:
-          # Only a release on main signs with the stable key, checked against the committed
-          # fingerprint; every preview signs with an ephemeral key, so no preview's workflow sees the
-          # stable key (docs/release.md#signing).
-          APT_SIGNING_KEY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.flavor == 'release' && secrets.APT_SIGNING_KEY || '' }}
-          FLAVOR: ${{ needs.version.outputs.flavor }}
-        run: |
-          if [ "$FLAVOR" = release ]; then
-            stable=$(python3 -I image/imagecheck.py fingerprints release/keys/arcade-archive-keyring.asc)
-            release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey" --expect-fingerprint "$stable"
-          else
-            release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey"
-          fi
-      - name: Verify
-        run: release/verify-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
-      - name: apt in Debian trixie reads it (served over HTTP)
-        env:
-          DEBIAN: ${{ needs.version.outputs.debian }}
-        run: |
-          python3 -I -m http.server --bind 127.0.0.1 --directory "$RUNNER_TEMP/apt-repo" 8080 > "$RUNNER_TEMP/http.log" 2>&1 &
-          for _ in $(seq 50); do curl -fsS -o /dev/null http://127.0.0.1:8080/Release && break; sleep 0.2; done
-          docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
-            "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /release/apt-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg "$DEBIAN"
-          cat "$RUNNER_TEMP/http.log"
-      - name: A cabinet's install from it (every part together)
-        env:
-          DEBIAN: ${{ needs.version.outputs.debian }}
-        # The http.server from the step above still serves the repository (docs/release.md#the-install-check).
-        run: |
-          docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD:/src:ro" \
-            "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /src/release/install-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg \
-            "$DEBIAN" /src/examples/profile.example.json
-      - name: Summary
-        run: |
-          {
-            echo '### apt repository'
-            echo '```'
-            ls -l "$RUNNER_TEMP/apt-repo"
-            gpg --show-keys --with-fingerprint "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.asc"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apt-repo
-          path: ${{ runner.temp }}/apt-repo/*
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apt-pubkey
-          path: ${{ runner.temp }}/apt-pubkey/*
-          if-no-files-found: error
-          retention-days: 7
+    needs: [plan, agent, platform, emulators]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    uses: ./.github/workflows/repo.yml
+    with:
+      flavor: ${{ needs.plan.outputs.flavor }}
+      debian: ${{ needs.plan.outputs.debian }}
+      agent-key: ${{ needs.agent.outputs.key || needs.plan.outputs.agent_key }}
+      platform-key: ${{ needs.platform.outputs.key || needs.plan.outputs.platform_key }}
+      set-key: ${{ needs.emulators.outputs.set-key || needs.plan.outputs.set_key }}
+      checks: ${{ needs.plan.outputs.repo_checks }}
+    # The one call that passes the stable key, and only for a release on main (docs/release.md#signing).
+    secrets:
+      APT_SIGNING_KEY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.flavor == 'release' && secrets.APT_SIGNING_KEY || '' }}
 
-  # After the repository, for its apt-pubkey: the key is made where it signs, since a pull request has
-  # no secret to hand its private half to another job unread (docs/release.md#signing).
+  # Needs only the agent: a release bakes the committed stable key, a preview a placeholder that
+  # image-trust replaces (docs/image.md#ci).
   image:
-    needs: [version, agent, repo]
-    permissions:
-      contents: read
-      actions: read
+    needs: [plan, agent]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.plan.outputs.image == 'run' }}
     uses: ./.github/workflows/image.yml
     with:
-      version: ${{ needs.version.outputs.tag }}
+      mode: build
+      flavor: ${{ needs.plan.outputs.flavor }}
+      version: ${{ needs.plan.outputs.tag }}
+      agent-key: ${{ needs.agent.outputs.key || needs.plan.outputs.agent_key }}
+
+  image-trust:
+    needs: [plan, image, repo]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.plan.outputs.flavor == 'preview' }}
+    uses: ./.github/workflows/image.yml
+    with:
+      mode: trust
+      flavor: preview
+      version: ${{ needs.plan.outputs.tag }}
+      image-key: ${{ needs.image.outputs.key || needs.plan.outputs.image_key }}
 
   publish:
     name: publish
     # checks too: a release never goes out while a check fails (docs/release.md#the-pipeline).
-    needs: [version, checks, repo, image]
-    if: needs.version.outputs.publish == 'true'
+    needs: [plan, checks, repo, image, emulators]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     outputs:
       published: ${{ steps.check.outputs.published }}
     env:
-      TAG: ${{ needs.version.outputs.tag }}
-      PLAIN: ${{ needs.version.outputs.plain }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      PLAIN: ${{ needs.plan.outputs.plain }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -206,6 +248,11 @@ jobs:
         with:
           # semantic-release reads every tag and pushes the new one.
           fetch-depth: 0
+      # Only a release tag is ever published: a preview's tag never names a release
+      # (docs/release.md#publishing).
+      - name: The tag is a release's
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vX.Y.Z: refusing to publish"; exit 1; }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apt-repo
@@ -239,7 +286,7 @@ jobs:
         with:
           dry-run: "false"
           # next-version.sh refuses to publish under any version but the one this run built.
-          expected-version: ${{ needs.version.outputs.plain }}
+          expected-version: ${{ needs.plan.outputs.plain }}
           token: ${{ github.token }}
 
       - id: check
@@ -255,7 +302,7 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Mark a 0.x release as a prerelease
-        if: steps.check.outputs.published == 'true' && startsWith(needs.version.outputs.plain, '0.')
+        if: steps.check.outputs.published == 'true' && startsWith(needs.plan.outputs.plain, '0.')
         # Until 1.0.0 every release is a prerelease (docs/release.md#publishing): semantic-release's
         # GitHub plugin marks only prerelease branches, so the flag is set here.
         run: |
@@ -264,15 +311,15 @@ jobs:
 
   verify:
     name: verify the published release
-    needs: [version, publish]
+    needs: [plan, publish]
     if: needs.publish.outputs.published == 'true'
     # arm64, as the cabinet: apt downloads every package for its own architecture.
     runs-on: ubuntu-24.04-arm
     env:
-      TAG: ${{ needs.version.outputs.tag }}
-      DEBIAN: ${{ needs.version.outputs.debian }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      DEBIAN: ${{ needs.plan.outputs.debian }}
       # The URL a cabinet's apt source names (docs/release.md#the-apt-repository).
-      BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.version.outputs.tag }}/
+      BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -297,32 +344,160 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
             "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /release/apt-check.sh "$BASE" /key/arcade-archive-keyring.gpg "$DEBIAN"
 
-  # The one status check a branch rule needs to require: it fails when any job failed or was
-  # cancelled, and passes when jobs were skipped as they should be (no version, a pull request's
-  # publish and verify). An optional emulator module's failure is absorbed inside emulators.yml
-  # (docs/release.md#the-pipeline).
+  # The warm leg of a release: the same packages as main-scope previews, so the next pull requests and
+  # main's next preview find them (docs/release.md#the-pipeline). It gates nothing but `ci`.
+  agent-warm:
+    needs: plan
+    if: needs.plan.outputs.flavor == 'release'
+    uses: ./.github/workflows/agent.yml
+    with:
+      version: ${{ needs.plan.outputs.preview_debian }}
+      epoch: ${{ needs.plan.outputs.preview_epoch }}
+      tools-key: ${{ needs.plan.outputs.tools_key }}
+      cache-prefix: ${{ needs.plan.outputs.warm_agent_prefix }}
+      compare-key: ${{ needs.plan.outputs.warm_agent_key }}
+
+  platform-warm:
+    needs: plan
+    if: needs.plan.outputs.flavor == 'release'
+    uses: ./.github/workflows/platform.yml
+    with:
+      version: ${{ needs.plan.outputs.preview_debian }}
+      epoch: ${{ needs.plan.outputs.preview_epoch }}
+      tools-key: ${{ needs.plan.outputs.tools_key }}
+      cache-prefix: ${{ needs.plan.outputs.warm_platform_prefix }}
+      compare-key: ${{ needs.plan.outputs.warm_platform_key }}
+      install: ${{ needs.plan.outputs.warm_platform_install }}
+
+  repo-warm:
+    needs: [plan, agent-warm, platform-warm, emulators]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.plan.outputs.flavor == 'release' && (needs.emulators.outputs.set-key || needs.plan.outputs.set_key) != '' }}
+    uses: ./.github/workflows/repo.yml
+    with:
+      flavor: preview
+      debian: ${{ needs.plan.outputs.preview_debian }}
+      agent-key: ${{ needs.agent-warm.outputs.key }}
+      platform-key: ${{ needs.platform-warm.outputs.key }}
+      set-key: ${{ needs.emulators.outputs.set-key || needs.plan.outputs.set_key }}
+      checks: ${{ needs.plan.outputs.warm_repo_checks }}
+
+  image-warm:
+    needs: [plan, agent-warm]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.plan.outputs.flavor == 'release' && needs.plan.outputs.warm_image == 'run' }}
+    uses: ./.github/workflows/image.yml
+    with:
+      mode: build
+      flavor: preview
+      version: ${{ needs.plan.outputs.preview_tag }}
+      agent-key: ${{ needs.agent-warm.outputs.key }}
+
+  # The schedule verifies the latest published release where cabinets read it, so drift in the live
+  # archives that breaks an install shows within days (docs/release.md#verifying-a-release).
+  latest:
+    name: verify the latest release
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04-arm
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: The latest release, its URL and the stable keyring
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq '[.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(.published_at) | last | .tag_name')
+          if [ -z "$tag" ] || [ "$tag" = null ]; then
+            echo "::notice::no release yet"
+            echo "TAG=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/key"
+          gpg --batch --yes --dearmor --output "$RUNNER_TEMP/key/arcade-archive-keyring.gpg" release/keys/arcade-archive-keyring.asc
+          {
+            echo "TAG=$tag"
+            echo "DEBIAN=${tag#v}"
+            echo "BASE=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/"
+          } >> "$GITHUB_ENV"
+          echo "### Latest release $tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: Signatures and hashes at the release URL
+        if: env.TAG != ''
+        run: release/verify-repo.sh "$BASE" "$RUNNER_TEMP/key/arcade-archive-keyring.gpg"
+      - name: apt in Debian trixie reads the release
+        if: env.TAG != ''
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/key:/key:ro" -v "$PWD/release:/release:ro" \
+            "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /release/apt-check.sh "$BASE" /key/arcade-archive-keyring.gpg "$DEBIAN"
+      - name: A cabinet's install from the release
+        if: env.TAG != ''
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/key:/key:ro" -v "$PWD:/src:ro" \
+            "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /src/release/install-check.sh "$BASE" \
+            /key/arcade-archive-keyring.gpg "$DEBIAN" /src/examples/profile.example.json
+
+  # The one status check a branch rule needs to require. It holds every job to the plan: a job the
+  # plan said to run must succeed (a skip there is a planning bug, not a pass), a release must pass
+  # every gate, and `plan` itself must succeed (docs/release.md#the-pipeline). An optional emulator
+  # module's failure is absorbed inside emulators.yml.
   ci:
     name: ci
-    needs: [version, checks, agent, platform, emulators, repo, image, publish, verify]
+    needs: [plan, checks, agent, platform, emulators, repo, image, image-trust, publish, verify,
+            agent-warm, platform-warm, repo-warm, image-warm, latest]
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      # Each result by name; not toJSON(needs), which would also print every job's outputs.
-      - name: The jobs' results
+      # Each result and flag by name; not toJSON(needs), which would also print every output.
+      - name: Every job against the plan
         env:
-          VERSION: ${{ needs.version.result }}
-          CHECKS: ${{ needs.checks.result }}
-          AGENT: ${{ needs.agent.result }}
-          PLATFORM: ${{ needs.platform.result }}
-          EMULATORS: ${{ needs.emulators.result }}
-          REPO: ${{ needs.repo.result }}
-          IMAGE: ${{ needs.image.result }}
-          PUBLISH: ${{ needs.publish.result }}
-          VERIFY: ${{ needs.verify.result }}
+          FLAVOR: ${{ needs.plan.outputs.flavor }}
+          PUBLISH: ${{ needs.plan.outputs.publish }}
+          PUBLISHED: ${{ needs.publish.outputs.published }}
+          EVENT: ${{ github.event_name }}
+          R_PLAN: ${{ needs.plan.result }}
+          R_CHECKS: ${{ needs.checks.result }}
+          R_AGENT: ${{ needs.agent.result }}
+          F_AGENT: ${{ needs.plan.outputs.agent }}
+          R_PLATFORM: ${{ needs.platform.result }}
+          F_PLATFORM: ${{ needs.plan.outputs.platform }}
+          R_EMULATORS: ${{ needs.emulators.result }}
+          R_REPO: ${{ needs.repo.result }}
+          R_IMAGE: ${{ needs.image.result }}
+          F_IMAGE: ${{ needs.plan.outputs.image }}
+          R_IMAGE_TRUST: ${{ needs.image-trust.result }}
+          R_PUBLISH: ${{ needs.publish.result }}
+          R_VERIFY: ${{ needs.verify.result }}
+          R_AGENT_WARM: ${{ needs.agent-warm.result }}
+          R_PLATFORM_WARM: ${{ needs.platform-warm.result }}
+          R_REPO_WARM: ${{ needs.repo-warm.result }}
+          R_IMAGE_WARM: ${{ needs.image-warm.result }}
+          R_LATEST: ${{ needs.latest.result }}
         run: |
-          for job in VERSION CHECKS AGENT PLATFORM EMULATORS REPO IMAGE PUBLISH VERIFY; do echo "$job: ${!job}"; done
-      - name: A job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: |
-          echo "::error::A pipeline job failed or was cancelled; its own log says why."
-          exit 1
+          bad=0
+          want() { # job, result, expected: success | any
+            echo "$1: $2 (expected $3)"
+            case $3 in
+              success) [ "$2" = success ] || bad=1 ;;
+              *) [ "$2" != failure ] && [ "$2" != cancelled ] || bad=1 ;;
+            esac
+          }
+          # success when the condition holds, else anything but a failure or a cancel
+          must() { if [ "$1" = "$2" ]; then echo success; else echo any; fi; }
+          want plan "$R_PLAN" success
+          want checks "$R_CHECKS" success
+          want agent "$R_AGENT" "$(must "$F_AGENT" run)"
+          want platform "$R_PLATFORM" "$(must "$F_PLATFORM" run)"
+          want emulators "$R_EMULATORS" success
+          want repo "$R_REPO" success
+          want image "$R_IMAGE" "$(must "$F_IMAGE" run)"
+          want image-trust "$R_IMAGE_TRUST" "$(must "$FLAVOR" preview)"
+          want publish "$R_PUBLISH" "$(must "$PUBLISH" true)"
+          want verify "$R_VERIFY" "$(must "$PUBLISHED" true)"
+          want agent-warm "$R_AGENT_WARM" "$(must "$FLAVOR" release)"
+          want platform-warm "$R_PLATFORM_WARM" "$(must "$FLAVOR" release)"
+          want repo-warm "$R_REPO_WARM" any
+          want image-warm "$R_IMAGE_WARM" any
+          want latest "$R_LATEST" "$(must "$EVENT" schedule)"
+          if [ "$bad" -ne 0 ]; then
+            echo "::error::A job failed, was cancelled, or did not run where the plan said it must; its own log says why."
+            exit 1
+          fi
