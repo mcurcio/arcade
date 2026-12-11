@@ -3,8 +3,8 @@
 # repository beside the image build and, on main, publishes the GitHub release and then checks it the
 # way apt will read it. The `ci` job at the end is the one required status check.
 #
-#   pull request   -> builds and checks everything at v0.1.0-pr.<PR>.<run> (packages 0.1.0~pr<PR>.<run>);
-#                     publishes nothing
+#   pull request   -> builds and checks everything at the preview v0.1.0-pr.c<build id> (packages
+#                     0.1.0~prc<build id>); publishes nothing
 #   push to main   -> semantic-release's vX.Y.Z, when the commits since the last release call for one;
 #                     a 0.x release is marked as a GitHub prerelease
 name: pipeline
@@ -46,8 +46,8 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       plain: ${{ steps.version.outputs.plain }}
       debian: ${{ steps.version.outputs.debian }}
-      # Only main publishes; a pull request's build is checked and kept as workflow artifacts.
-      publish: ${{ github.event_name == 'push' && steps.version.outputs.tag != '' }}
+      # Only main publishes, and only a release; a preview's build is checked and kept as workflow artifacts.
+      publish: ${{ github.event_name == 'push' && steps.version.outputs.flavor == 'release' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -62,23 +62,21 @@ jobs:
           dry-run: "true"
           next-version-file: ${{ runner.temp }}/next-version
           token: ${{ github.token }}
+      # A preview's version is its build id's (docs/release.md#versions).
       - id: version
         env:
-          PR: ${{ github.event.pull_request.number }}
-          RUN: ${{ github.run_number }}
           NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            python3 -I release/version.py preview --pr "$PR" --run "$RUN" | tee -a "$GITHUB_OUTPUT"
-          elif [ -s "$NEXT_VERSION_FILE" ]; then
-            python3 -I release/version.py release "$(cat "$NEXT_VERSION_FILE")" | tee -a "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -s "$NEXT_VERSION_FILE" ]; then
+            python3 -I release/version.py plan --next-version "$(cat "$NEXT_VERSION_FILE")" \
+              --epoch "$(git log -1 --format=%ct)" | tee -a "$GITHUB_OUTPUT"
           else
-            echo "::notice::No commit since the last release calls for a new one: packages build, nothing is published."
+            python3 -I release/version.py plan | tee -a "$GITHUB_OUTPUT"
           fi
       - env:
           TAG: ${{ steps.version.outputs.tag }}
           DEBIAN: ${{ steps.version.outputs.debian }}
-        run: echo "### Release ${TAG:-none} (packages ${DEBIAN:-0.0.0~dev})" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "### Version $TAG (packages $DEBIAN)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Repository-wide lint and every part's unit tests, once per push; publish waits for them.
   checks:

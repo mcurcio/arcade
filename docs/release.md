@@ -37,10 +37,9 @@ jobs it needs are done, so the run's length is its longest chain, not the sum of
 | `verify` | `version`, `publish` | ubuntu-24.04-arm | [Verifies the published release](#verifying-a-release) at its download URL |
 | `ci` | every job above | ubuntu-24.04 | Runs always; fails when any job failed or was cancelled, passes when jobs were skipped |
 
-`repo` and `image` run whenever there is a version: always on a pull request, and on `main` only when
-semantic-release finds a commit that calls for a release. Without one, `main` still builds the
-packages (and so keeps the emulator cache warm) at `0.0.0~dev`. `publish` and `verify` run only on
-`main`: a pull request builds and checks everything a release holds, signed with an ephemeral key,
+Every run builds and checks everything: a release at its `vX.Y.Z`, any other run as a preview at
+its build id's version ([versions](#versions)), `main` included when no commit calls for a release.
+`publish` and `verify` run only for a release on `main`: a preview builds and checks everything a release holds, signed with an ephemeral key,
 and keeps it as the run's workflow artifacts (seven days), but publishes nothing. Only a published
 release can be installed: a cabinet's apt source is a release's download URL.
 
@@ -68,14 +67,29 @@ refuses to release from a stale branch), and the newer run releases everything s
 
 ## Versions
 
-| Event | Tag | Debian version of arcade's own packages |
-|---|---|---|
-| Push to `main` | `vX.Y.Z` from semantic-release | `X.Y.Z` |
-| Pull request 12, run 34 (built, never published) | `v0.1.0-pr.12.34` | `0.1.0~pr12.34` |
+| Flavor | When | Tag | Debian version of arcade's own packages |
+|---|---|---|---|
+| release | a push to `main` that semantic-release calls a release | `vX.Y.Z` from semantic-release | `X.Y.Z` |
+| preview | every pull request; a push to `main` with no release due (built, never published) | `v0.1.0-pr.c<build id>` | `0.1.0~prc<build id>` |
 
-A pull request's build needs a version only to name its packages and image: it always uses the base
-`0.1.0` (`PREVIEW_BASE` in `release/version.py`), so it never needs to know what the next release
-will be, and its `~` sorts it below any release.
+A preview needs a version only to name its packages and image: it always uses the base `0.1.0`
+(`PREVIEW_BASE` in `release/version.py`), so it never needs to know what the next release will be,
+and its `~` sorts it below any release. Its suffix is the **build id**: the first 12 hex digits of
+the SHA-256 of a canonical JSON (sorted keys) of everything arcade's own packages are built from
+(`release/version.py id` prints it):
+
+- the git blob id (`git ls-files -s`) of every tracked file under `agent/` and `packages/`, except
+  tests, caches and build output (the emulators part's `NOT_INPUTS` rule, plus `dist`);
+- `schema/profile.schema.json` and `release/version.py`;
+- the output of `packages/emulator-depends.py` (the emulator versions the metapackage names);
+- `.github/workflows/agent.yml` and `.github/workflows/platform.yml`, whose build steps (flags,
+  environment, the package loop) change the bytes. `pipeline.yml` passes the builds only the
+  version and the epoch, which both come from `version.py`, so it is not an input.
+
+On a pull request it is computed on the merge commit. The same inputs therefore always get the same
+version, which is what lets a preview's packages and image be cached by version. A unit test fails
+if a file a package ships is one the id ignores. The older form `v0.1.0-pr.<PR>.<run>` stays valid in the schema, since one such tag was
+published, and sorts below every build-id preview.
 
 On `main`, the `version` job runs semantic-release in dry-run mode; its `verifyRelease` hook,
 `release/next-version.sh`, writes the version it computed. The `publish` job runs it again for
@@ -119,8 +133,8 @@ then writes `Packages`, `Packages.gz` and `Release` (`Origin`, `Label`, `Suite` 
 
 GitHub changes an uploaded asset's name when it has characters outside `[A-Za-z0-9._-]`, and a
 Debian version has `~` and `+`. Because apt fetches exactly the `Filename` that `Packages` names, every
-`.deb` is copied under its safe name before it is indexed: `arcade_0.1.0~pr12.34_all.deb` becomes
-`arcade_0.1.0.pr12.34_all.deb`, `arcade-lr-fceumm_1.2.3+arcade1_arm64.deb` becomes
+`.deb` is copied under its safe name before it is indexed: `arcade_0.1.0~prc0123456789ab_all.deb` becomes
+`arcade_0.1.0.prc0123456789ab_all.deb`, `arcade-lr-fceumm_1.2.3+arcade1_arm64.deb` becomes
 `arcade-lr-fceumm_1.2.3.arcade1_arm64.deb`. The version inside each package is unchanged.
 The `publish` job fails if GitHub names an uploaded asset differently, and if two artifacts hold the
 same file name.

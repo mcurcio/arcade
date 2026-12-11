@@ -66,9 +66,9 @@ class CheckError(Exception):
 
 @dataclass(frozen=True)
 class Version:
-    tag: str  # v0.1.0-pr.12.34
-    plain: str  # 0.1.0-pr.12.34, used in file names
-    debian: str  # 0.1.0~pr12.34, the version of arcade's own packages
+    tag: str  # v0.1.0-pr.c0123456789ab
+    plain: str  # 0.1.0-pr.c0123456789ab, used in file names
+    debian: str  # 0.1.0~prc0123456789ab, the version of arcade's own packages
 
 
 def release_pattern(schema_path: Path = SCHEMA) -> re.Pattern[str]:
@@ -80,15 +80,10 @@ def release_pattern(schema_path: Path = SCHEMA) -> re.Pattern[str]:
 def parse_version(release: str, pattern: re.Pattern[str] | None = None) -> Version:
     tag = release if release.startswith("v") else f"v{release}"
     if not (pattern or release_pattern()).fullmatch(tag):
-        raise CheckError(f"release {release!r} is not a release tag (vX.Y.Z or vX.Y.Z-pr.<PR>.<run>)")
+        raise CheckError(f"release {release!r} is not a release tag (vX.Y.Z or a preview's vX.Y.Z-pr.<...>)")
     plain = tag[1:]
-    core, _, preview = plain.partition("-pr.")
-    if preview:
-        pr, run = preview.split(".")
-        debian = f"{core}~pr{pr}.{run}"
-    else:
-        debian = core
-    return Version(tag=tag, plain=plain, debian=debian)
+    # A preview's `-pr.` becomes `~pr` (docs/profile.md#release-tags-and-package-versions).
+    return Version(tag=tag, plain=plain, debian=plain.replace("-pr.", "~pr", 1))
 
 
 # Artifacts -----------------------------------------------------------------------------------------

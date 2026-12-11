@@ -82,8 +82,9 @@ workflow as a graph of jobs, each starting as soon as what it reads exists
    apt will. Until `1.0.0` each release is marked as a GitHub prerelease. A pull request stops before
    publishing: it proves the release would build and install.
 
-Versions: arcade's own packages carry the release version (`0.1.0`; a pull request's unpublished
-build uses `0.1.0~pr12.34`); emulator packages carry `<upstream>+arcade<N>`.
+Versions: arcade's own packages carry the release version (`0.1.0`; an unpublished preview build
+uses `0.1.0~prc<build id>`, a hash of what the packages are built from:
+[versions](release.md#versions)); emulator packages carry `<upstream>+arcade<N>`.
 
 A cabinet's apt source for release `<tag>` is the flat repository
 `https://github.com/mcurcio/arcade/releases/download/<tag>/ ./`, `Signed-By:` the keyring above.

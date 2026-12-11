@@ -10,7 +10,7 @@ on:
   workflow_call:
     inputs:
       version:
-        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.12.34)
+        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.c0123456789ab)
         required: true
         type: string
       artifacts-run-id:
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.12.34)
+        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.c0123456789ab)
         required: true
         type: string
       artifacts-run-id:

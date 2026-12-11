@@ -108,13 +108,17 @@ class VersionTest(unittest.TestCase):
     def test_release_maps_to_file_and_debian_versions(self) -> None:
         self.assertEqual(ic.parse_version("v1.4.0"), ic.Version("v1.4.0", "1.4.0", "1.4.0"))
         self.assertEqual(ic.parse_version("0.1.0-pr.12.34"), ic.Version(RELEASE, "0.1.0-pr.12.34", DEBIAN))
+        self.assertEqual(
+            ic.parse_version("v0.1.0-pr.c0123456789ab"),
+            ic.Version("v0.1.0-pr.c0123456789ab", "0.1.0-pr.c0123456789ab", "0.1.0~prc0123456789ab"),
+        )
 
     def test_preview_sorts_below_its_release(self) -> None:
         # dpkg orders ~ before anything, the rule docs/profile.md#release-tags-and-package-versions relies on.
         self.assertIn("~", ic.parse_version(RELEASE).debian)
 
     def test_not_a_release_is_refused(self) -> None:
-        for bad in ("1.4", "v01.4.0", "v1.4.0-rc1", "v0.1.0-pr.0.3", "latest", "v1.4.0 "):
+        for bad in ("1.4", "v01.4.0", "v1.4.0-rc1", "v0.1.0-pr.0.3", "latest", "v1.4.0 ", "v0.1.0-pr.c0123"):
             with self.subTest(bad=bad), self.assertRaises(ic.CheckError):
                 ic.parse_version(bad)
 
