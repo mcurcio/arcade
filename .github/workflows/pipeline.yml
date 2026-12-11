@@ -29,77 +29,59 @@ env:
   TRIXIE: debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 
 jobs:
-  preview-version:
-    name: version (preview)
-    if: github.event_name == 'pull_request'
+  # One job for both events, with steps chosen by the event, rather than one job per event: a job
+  # whose ancestors include a skipped job is itself skipped unless its `if` says otherwise, so a
+  # skipped version job would silently skip every job after it (docs/release.md#the-pipeline).
+  version:
+    name: version
     runs-on: ubuntu-24.04
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      plain: ${{ steps.version.outputs.plain }}
-      debian: ${{ steps.version.outputs.debian }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - id: version
-        env:
-          PR: ${{ github.event.pull_request.number }}
-          RUN: ${{ github.run_number }}
-        run: python3 -I release/version.py preview --pr "$PR" --run "$RUN" | tee -a "$GITHUB_OUTPUT"
-
-  release-version:
-    name: version (semantic-release)
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    # semantic-release checks that it may push the tag even in a dry run.
+    # semantic-release checks that it may push the tag even in a dry run; on a pull request no step
+    # uses the token, and the publish job needs the same permission anyway.
     permissions:
       contents: write
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       plain: ${{ steps.version.outputs.plain }}
       debian: ${{ steps.version.outputs.debian }}
+      # A pull request from a fork has a read-only token and no secrets: it builds and publishes nothing.
+      publish: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && steps.version.outputs.tag != '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          # semantic-release reads every tag.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          persist-credentials: ${{ github.event_name == 'push' }}
+      - if: github.event_name == 'push'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: release/.nvmrc
           cache: npm
           cache-dependency-path: release/package-lock.json
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: release
-      - name: Compute the next version (dry run)
+      - name: Compute the next version (semantic-release, dry run)
+        if: github.event_name == 'push'
         working-directory: release
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
-        run: npx --no-install semantic-release --dry-run
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install semantic-release --dry-run
       - id: version
         env:
+          PR: ${{ github.event.pull_request.number }}
+          RUN: ${{ github.run_number }}
           NEXT_VERSION_FILE: ${{ runner.temp }}/next-version
         run: |
-          if [ -s "$NEXT_VERSION_FILE" ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            python3 -I release/version.py preview --pr "$PR" --run "$RUN" | tee -a "$GITHUB_OUTPUT"
+          elif [ -s "$NEXT_VERSION_FILE" ]; then
             python3 -I release/version.py release "$(cat "$NEXT_VERSION_FILE")" | tee -a "$GITHUB_OUTPUT"
           else
             echo "::notice::No commit since the last release calls for a new one: packages build, nothing is published."
           fi
-
-  version:
-    name: version
-    needs: [preview-version, release-version]
-    if: ${{ !cancelled() && (needs.preview-version.result == 'success' || needs.release-version.result == 'success') }}
-    runs-on: ubuntu-24.04
-    outputs:
-      tag: ${{ needs.preview-version.outputs.tag || needs.release-version.outputs.tag }}
-      plain: ${{ needs.preview-version.outputs.plain || needs.release-version.outputs.plain }}
-      debian: ${{ needs.preview-version.outputs.debian || needs.release-version.outputs.debian }}
-      # A pull request from a fork has a read-only token and no secrets: it builds and publishes nothing.
-      publish: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.preview-version.outputs.tag || needs.release-version.outputs.tag) != '' }}
-    steps:
       - env:
-          TAG: ${{ needs.preview-version.outputs.tag || needs.release-version.outputs.tag }}
-          DEBIAN: ${{ needs.preview-version.outputs.debian || needs.release-version.outputs.debian }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DEBIAN: ${{ steps.version.outputs.debian }}
         run: echo "### Release ${TAG:-none} (packages ${DEBIAN:-0.0.0~dev})" | tee -a "$GITHUB_STEP_SUMMARY"
 
   agent:

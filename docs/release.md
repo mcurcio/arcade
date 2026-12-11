@@ -38,6 +38,12 @@ Without one, `main` still builds the packages (and so keeps the emulator cache w
 A pull request from a fork builds everything but publishes nothing: its token cannot write and it
 gets no secrets.
 
+`version` is one job for both events, its steps chosen by the event. GitHub skips a job whose
+ancestors include a skipped job, however far back, unless its own `if` says otherwise; one version
+job per event would leave one of them skipped on every run, and with it every job after `version`.
+A job that must run on every event therefore never needs, directly or through other jobs, a job
+that one event skips.
+
 A newer push to a pull request cancels its older run. Runs on `main` queue instead; a run whose
 commit is no longer `main`'s head when it reaches `publish` publishes nothing (semantic-release
 refuses to release from a stale branch), and the newer run releases everything since.
