@@ -166,6 +166,13 @@ them:
 | Release, emulators unchanged | about 13 min | about 9 min: every gate runs for real, but the image no longer waits for `repo` and no emulator is built |
 | `main` after a merge that built emulators on the pull request | about 19 min | as above: modules come from `main`'s entries or a release; only versions no release holds are built |
 
+Measured cold on this pull request: run 48860957339 built the agent, the platform packages and the
+preview image (`image` 2 min 55 s, `platform` 2 min 2 s) and took every emulator module from its
+round-one entry; run 48862001228, the first green one, took those three from the previous run's
+entries and collected the first emulator set: 3 min 54 s from push to result, 23 jobs, about 24
+runner-minutes (each job rounded up to a minute), of which the 15 module restores were 15 and the
+emulator install test 2.
+
 ## Later phases
 
 **Round one's second phase** is done in round two: the release-asset lookup for emulators (decision
