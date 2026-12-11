@@ -1,0 +1,129 @@
+# The base image (L0): builds it with rpi-image-gen on arm64, checks what is in it, and uploads the
+# artifact `image` (arcade-base-<version>.img.xz and its .sha256). docs/image.md says what it holds,
+# what the smoke check proves and how to change it.
+#
+# pipeline.yml calls it after the repository job, which made this run's `debs-agent` and
+# `apt-pubkey` artifacts (docs/architecture.md#releases). By hand, name a run that made them.
+name: image
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.12.34)
+        required: true
+        type: string
+      artifacts-run-id:
+        description: The run whose debs-agent and apt-pubkey artifacts to use; empty for this run
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release tag, with or without its leading v (v0.1.0, 0.1.0-pr.12.34)
+        required: true
+        type: string
+      artifacts-run-id:
+        description: The id of a pipeline run whose debs-agent and apt-pubkey artifacts to use
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  # Reading another run's artifacts (artifacts-run-id) needs it.
+  actions: read
+
+# Every run step fails where it fails, the left side of a pipe included.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  image:
+    name: base image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      RELEASE: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Read the release version
+        id: version
+        run: |
+          python3 -I image/imagecheck.py version "$RELEASE" | tee -a "$GITHUB_OUTPUT"
+          # Outside the checkout: rpi-image-gen's work tree is large and root-owned in parts.
+          {
+            echo "ARTIFACTS=$RUNNER_TEMP/artifacts"
+            echo "WORK=$RUNNER_TEMP/work"
+            echo "OUT=$RUNNER_TEMP/out"
+          } >> "$GITHUB_ENV"
+
+      - name: Download debs-agent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debs-agent
+          path: ${{ env.ARTIFACTS }}/debs-agent
+          run-id: ${{ inputs.artifacts-run-id || github.run_id }}
+          github-token: ${{ inputs.artifacts-run-id != '' && github.token || '' }}
+
+      - name: Download apt-pubkey
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apt-pubkey
+          path: ${{ env.ARTIFACTS }}/apt-pubkey
+          run-id: ${{ inputs.artifacts-run-id || github.run_id }}
+          github-token: ${{ inputs.artifacts-run-id != '' && github.token || '' }}
+
+      - name: Pick the agent package and the public key
+        run: |
+          python3 -I image/imagecheck.py keyring "$ARTIFACTS/apt-pubkey" "$ARTIFACTS/arcade-archive-keyring.gpg"
+          gpg --show-keys "$ARTIFACTS/arcade-archive-keyring.gpg"
+          deb=$(python3 -I image/imagecheck.py agent-deb "$ARTIFACTS/debs-agent")
+          dpkg-deb --field "$deb" Package Version Architecture Depends
+          echo "AGENT_DEB=$deb" >> "$GITHUB_ENV"
+
+      # rpi-image-gen's own CI does the same: its rootless build needs /home/runner traversable.
+      - name: Build the image
+        run: |
+          sudo chmod o+x /home/runner
+          sudo apt-get update
+          image/build.sh --install-deps --release "$RELEASE" \
+            --agent-deb "$AGENT_DEB" --keyring "$ARTIFACTS/arcade-archive-keyring.gpg" \
+            --out "$OUT" --work "$WORK"
+
+      - name: Smoke check (docs/image.md#what-the-smoke-check-proves)
+        env:
+          PLAIN: ${{ steps.version.outputs.plain }}
+        run: |
+          sudo apt-get install -y --no-install-recommends mtools
+          sudo image/inspect.sh "$OUT/arcade-base-$PLAIN.img" "$ARTIFACTS/arcade-archive-keyring.gpg" "$RELEASE"
+
+      - name: Compress and checksum
+        env:
+          PLAIN: ${{ steps.version.outputs.plain }}
+        run: |
+          cd "$OUT"
+          xz -T0 -6 "arcade-base-$PLAIN.img"
+          sha256sum "arcade-base-$PLAIN.img.xz" > "arcade-base-$PLAIN.img.xz.sha256"
+          ls -l
+          {
+            echo "### Base image $RELEASE"
+            echo '```'
+            ls -l
+            cat "arcade-base-$PLAIN.img.xz.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: |
+            ${{ env.OUT }}/*.img.xz
+            ${{ env.OUT }}/*.img.xz.sha256
+          if-no-files-found: error
+          # xz already compressed it.
+          compression-level: 0

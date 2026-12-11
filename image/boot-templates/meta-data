@@ -1,0 +1,9 @@
+# cloud-init NoCloud meta-data, read from this boot partition on first boot (docs/image.md#first-boot).
+
+# Everything here is local: cloud-init applies user-data before it brings up the network.
+dsmode: local
+
+# cloud-init runs its once-per-instance modules (users, passwords, SSH keys, network) only when this
+# changes. To apply an edited user-data or network-config to a cabinet that has booted already,
+# change it too, for example to arcade-2.
+instance-id: arcade

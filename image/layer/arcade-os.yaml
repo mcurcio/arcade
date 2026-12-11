@@ -1,0 +1,32 @@
+# METABEGIN
+# X-Env-Layer-Name: arcade-os
+# X-Env-Layer-Category: suite
+# X-Env-Layer-Desc: Raspberry Pi OS (trixie) Lite for arcade's base image:
+#  rpi-image-gen's trixie-minbase with NetworkManager instead of systemd-networkd
+#  and iwd, as Raspberry Pi OS has it, plus cloud-init configured the way
+#  Raspberry Pi OS and Raspberry Pi Imager use it (rpi-cloud-init-mods: the
+#  NoCloud seed on the boot partition, netplan rendered by NetworkManager),
+#  growpart for the first-boot root expansion, the NFS client, sudo and
+#  python3 for arcade-agent. docs/image.md#what-is-in-the-image.
+# X-Env-Layer-Version: 1.0.0
+# X-Env-Layer-Requires: debian-trixie-arm64-multi,
+#  rpi-debian-trixie,
+#  rpi-misc-utils,
+#  rpi-essential-base,
+#  rpi-misc-skel,
+#  network-manager,
+#  openssh-server,
+#  systemd-timesyncd,
+#  wireless-regulatory,
+#  ca-certificates
+# METAEND
+---
+mmdebstrap:
+  packages:
+    - cloud-init
+    - rpi-cloud-init-mods
+    - cloud-guest-utils
+    - wpasupplicant
+    - nfs-common
+    - sudo
+    - python3

@@ -1,0 +1,36 @@
+# arcade's base image (L0): Raspberry Pi OS (trixie) Lite style, arm64, for a Raspberry Pi 5 booting
+# from an SD card. docs/image.md says what is in it, why, and how to build and change it.
+#
+# Built by image/build.sh with rpi-image-gen at the commit that script pins:
+#   rpi-image-gen build -S image -c arcade-base.yaml -- IGconf_arcade_agent_deb=<deb> IGconf_arcade_keyring=<gpg> ...
+
+device:
+  layer: rpi5
+  storage_type: sd
+  hostname: arcade
+  # rpi-image-gen always creates user1 (layer device-user-admin), so user1 is the frontend's user,
+  # not a login: no password (the account is locked), no SSH key, no sudo. The admin login comes
+  # from cloud-init's user-data on the boot partition (docs/image.md#users).
+  user1: arcade
+  user1uid: 1000
+  user1groups: audio,video,input,render,plugdev,games,gpio
+  # "none" would make device-user-admin purge sudo, which cloud-init's admin account needs; the
+  # arcade-base layer takes the grant back from arcade (docs/image.md#users).
+  user1sudo: passwd
+
+image:
+  layer: image-rpios
+  name: arcade-base
+  boot_part_size: 512M
+  # Room for what the image holds now; arcade-growfs grows the root to fill the card on first boot.
+  root_part_size: 200%
+  # Root and boot by PARTUUID, as Raspberry Pi OS does.
+  devid_scheme: partuuid
+
+deploy:
+  # image/build.sh compresses the raw image with xz itself, the format Raspberry Pi Imager reads.
+  compression: none
+
+layer:
+  base: arcade-os
+  app: arcade-base
