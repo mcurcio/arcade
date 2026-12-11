@@ -1,0 +1,17 @@
+# On a card that has never converged, say on tty1 that the cabinet is setting itself up
+# (docs/agent.md#the-first-boot-message). The agent saves its last good profile on its first
+# successful converge; the message then stops, and this unit is skipped on every later boot.
+[Unit]
+Description=arcade: "setting up" message on the first boot
+Documentation=https://github.com/mcurcio/arcade/blob/main/docs/agent.md
+ConditionPathExists=!/var/lib/arcade-agent/profile.json
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/arcade-agent/setup-message.sh /var/lib/arcade-agent/profile.json
+StandardOutput=tty
+TTYPath=/dev/tty1
+
+[Install]
+WantedBy=multi-user.target
