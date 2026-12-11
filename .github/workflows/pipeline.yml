@@ -100,60 +100,9 @@ jobs:
   emulators:
     uses: ./.github/workflows/emulators.yml
 
-  # This run's signing key, made first so the image (which bakes in its public half) builds beside the
-  # repository instead of after it (docs/release.md#signing).
-  key:
-    name: signing key
-    needs: version
-    if: needs.version.outputs.tag != ''
-    runs-on: ubuntu-24.04
-    outputs:
-      handoff-pass: ${{ steps.ephemeral.outputs.handoff-pass }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - name: The stable key's public half
-        if: github.event_name == 'push'
-        env:
-          # Read only on a push to main, so no pull request's workflow sees it (docs/release.md#signing).
-          STABLE: ${{ github.event_name == 'push' && secrets.APT_SIGNING_KEY || '' }}
-        run: |
-          # A release signed with a one-off key strands every card flashed from it at the next release.
-          if [ -z "$STABLE" ]; then
-            echo "::error::APT_SIGNING_KEY is not set: a release must be signed with the stable key (docs/release.md#the-stable-signing-key)."
-            exit 1
-          fi
-          APT_SIGNING_KEY="$STABLE" release/make-key.sh "$RUNNER_TEMP/apt-pubkey"
-      - name: An ephemeral key, handed off encrypted
-        id: ephemeral
-        if: github.event_name == 'pull_request'
-        # The passphrase goes only to this run's repository job, as a job output; it is not masked
-        # here because GitHub drops a job output that matches a mask, and the repository job masks it
-        # (docs/release.md#the-ephemeral-key-handoff).
-        run: |
-          pass=$(openssl rand -hex 32)
-          APT_KEY_HANDOFF_PASS="$pass" release/make-key.sh "$RUNNER_TEMP/apt-pubkey" \
-            --handoff "$RUNNER_TEMP/handoff/apt-key-handoff.gpg"
-          echo "handoff-pass=$pass" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apt-pubkey
-          path: ${{ runner.temp }}/apt-pubkey/*
-          if-no-files-found: error
-          retention-days: 7
-      - if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apt-key-handoff
-          path: ${{ runner.temp }}/handoff/apt-key-handoff.gpg
-          if-no-files-found: error
-          # The shortest GitHub keeps an artifact.
-          retention-days: 1
-
   repo:
     name: apt repository
-    needs: [version, key, agent, platform, emulators]
+    needs: [version, agent, platform, emulators]
     if: needs.version.outputs.tag != ''
     # arm64, as the cabinet: the apt check below downloads every package for its own architecture.
     runs-on: ubuntu-24.04-arm
@@ -173,31 +122,17 @@ jobs:
         env:
           DEBIAN: ${{ needs.version.outputs.debian }}
         run: release/assemble-repo.sh "$DEBIAN" "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/debs"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apt-pubkey
-          path: ${{ runner.temp }}/apt-pubkey
-      - if: github.event_name == 'pull_request'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apt-key-handoff
-          path: ${{ runner.temp }}/handoff
       - name: Sign
         env:
-          # A release signs with the stable key, and a pull request with the key job's ephemeral one,
-          # so no pull request's workflow sees the stable key (docs/release.md#signing).
-          STABLE: ${{ github.event_name == 'push' && secrets.APT_SIGNING_KEY || '' }}
-          HANDOFF_PASS: ${{ github.event_name == 'pull_request' && needs.key.outputs.handoff-pass || '' }}
-        # One step, so the decrypted key lives only in this shell, never on disk.
+          # A release signs with the stable key, and a pull request with an ephemeral one, so no
+          # pull request's workflow sees the stable key (docs/release.md#signing).
+          APT_SIGNING_KEY: ${{ github.event_name == 'push' && secrets.APT_SIGNING_KEY || '' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            echo "::add-mask::$HANDOFF_PASS"
-            APT_SIGNING_KEY=$(gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
-              --decrypt "$RUNNER_TEMP/handoff/apt-key-handoff.gpg" 3<<<"$HANDOFF_PASS")
-          else
-            APT_SIGNING_KEY=$STABLE
+          # A release signed with a one-off key strands every card flashed from it at the next release.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::error::APT_SIGNING_KEY is not set: a release must be signed with the stable key (docs/release.md#the-stable-signing-key)."
+            exit 1
           fi
-          export APT_SIGNING_KEY
           release/sign-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey"
       - name: Verify
         run: release/verify-repo.sh "$RUNNER_TEMP/apt-repo" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
@@ -233,11 +168,17 @@ jobs:
           path: ${{ runner.temp }}/apt-repo/*
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-pubkey
+          path: ${{ runner.temp }}/apt-pubkey/*
+          if-no-files-found: error
+          retention-days: 7
 
-  # Beside the repository, not after it: the image reads only debs-agent and the key job's apt-pubkey
-  # (docs/release.md#the-pipeline). It skips through key when there is no version.
+  # After the repository, for its apt-pubkey: the key is made where it signs, since a pull request has
+  # no secret to hand its private half to another job unread (docs/release.md#signing).
   image:
-    needs: [version, agent, key]
+    needs: [version, agent, repo]
     permissions:
       contents: read
       actions: read
@@ -353,11 +294,11 @@ jobs:
   # (docs/release.md#the-pipeline).
   ci:
     name: ci
-    needs: [version, checks, agent, platform, emulators, key, repo, image, publish, verify]
+    needs: [version, checks, agent, platform, emulators, repo, image, publish, verify]
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      # Each result by name; not toJSON(needs), which would also print the key job's outputs.
+      # Each result by name; not toJSON(needs), which would also print every job's outputs.
       - name: The jobs' results
         env:
           VERSION: ${{ needs.version.result }}
@@ -365,13 +306,12 @@ jobs:
           AGENT: ${{ needs.agent.result }}
           PLATFORM: ${{ needs.platform.result }}
           EMULATORS: ${{ needs.emulators.result }}
-          KEY: ${{ needs.key.result }}
           REPO: ${{ needs.repo.result }}
           IMAGE: ${{ needs.image.result }}
           PUBLISH: ${{ needs.publish.result }}
           VERIFY: ${{ needs.verify.result }}
         run: |
-          for job in VERSION CHECKS AGENT PLATFORM EMULATORS KEY REPO IMAGE PUBLISH VERIFY; do echo "$job: ${!job}"; done
+          for job in VERSION CHECKS AGENT PLATFORM EMULATORS REPO IMAGE PUBLISH VERIFY; do echo "$job: ${!job}"; done
       - name: A job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: |

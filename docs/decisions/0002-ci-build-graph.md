@@ -1,6 +1,8 @@
 # 0002: The CI build graph
 
 - Status: accepted, 2026-12-11, for the first phase below; the second and third phases are planned.
+  Amended the same day: the key handoff is withdrawn (the `key` job is gone; see
+  [rejected alternatives](#rejected-alternatives)).
 - Deciders: the cabinet's owner.
 
 How the pipeline runs today is [release.md#the-pipeline](../release.md#the-pipeline); this record
@@ -24,8 +26,9 @@ lose its emulator cache to a cancelled run. Measured on the runs of the first pu
 | One cancelled run (`lr-mame2003-plus`) | cancelled while saving its cache entry, it held the module's key: seven later runs rebuilt the module and failed to save, about 23 runner-minutes in all, 3.4 min more on each pull request |
 | The slowest cold builds | `retroarch` 620 s (331 s of it a full-history clone), `lr-fbneo` 574 s |
 
-The image waited for the repository only for `apt-pubkey`, which the repository job made as a
-side effect of signing; it never read the repository itself.
+The image waits for the repository only for `apt-pubkey`, which the repository job makes as a
+side effect of signing; it never reads the repository itself. It still waits: see the key handoff
+under [rejected alternatives](#rejected-alternatives).
 
 Requirements that stay, whatever the graph: a pull request builds and checks everything a release
 holds and publishes nothing; `main` publishes semantic-release's `vX.Y.Z` (a `0.x` as a prerelease)
@@ -39,13 +42,9 @@ the published-release verify run; the image trusts its own run's key; emulator p
 
 1. **A graph, declared in `pipeline.yml`.** Each part keeps its reusable workflow; `pipeline.yml`
    says which job needs which, and each job starts as soon as what it reads exists.
-2. **The key first.** A new `key` job makes the run's signing key right after `version`
-   ([release.md#signing](../release.md#signing)), so the image needs only `agent` and `key` and builds
-   beside the repository. On a pull request the ephemeral private key reaches `repo` only
-   encrypted, as a one-day artifact whose passphrase is a job output of the same run
-   ([the handoff](../release.md#the-ephemeral-key-handoff)). `sign-repo.sh` then checks its
-   signatures against `key`'s `apt-pubkey`: the repository and the image provably share one key.
-   The stable-key rules do not change.
+2. **The key stays where it signs.** `repo` makes (on a pull request) or imports (on `main`) the
+   run's signing key and uploads its public half as `apt-pubkey`; `image` needs `repo` for it
+   ([release.md#signing](../release.md#signing)). The private key never leaves that job.
 3. **Checks once, inside the pipeline, gating publish.** `checks.yml` is called by `pipeline.yml`
    (two jobs: lint, and one unit-test step per part); the parts' own `test` jobs are gone. `publish`
    needs `checks`.
@@ -59,7 +58,7 @@ the published-release verify run; the image trusts its own run's key; emulator p
 
 ```mermaid
 flowchart LR
-  version --> agent & platform & key
+  version --> agent & platform
   checks
   plan --> build["build ×15"] --> install["install test"]
   subgraph emulators
@@ -67,10 +66,8 @@ flowchart LR
     build
     install
   end
-  agent --> image
-  key --> image
-  key --> repo
   agent --> repo
+  repo --> image
   platform --> repo
   install --> repo
   checks --> publish
@@ -82,8 +79,8 @@ flowchart LR
 ```
 
 `version`, `checks` and `emulators` start at once. `repo` needs every emulator job, the install test
-included (a `needs` on a called workflow waits for all of its jobs); that is off a pull request's
-longest chain, which is now `version` → `agent` → `image`. `ci` needs every job (dotted: only some
+included (a `needs` on a called workflow waits for all of its jobs), so a pull request's longest
+chain is `emulators` (its install test) → `repo` → `image`. `ci` needs every job (dotted: only some
 edges drawn). `publish` and `verify` run only on `main`.
 
 ### Caches
@@ -106,14 +103,14 @@ for the image tool).
 
 | Run | Before | After this phase | After the later phases |
 |---|---|---|---|
-| Pull request, every emulator from the cache | ~11.5 min | ~4.7 min | ~4.4 min |
-| Pull request, one emulator built (~3.5 min) | ~10–11 min | ~6.5 min | ~6.5 min |
-| Release from `main`, emulators unchanged | ~13 min | ~7 min | ~6.7 min |
-| `main`, every emulator built | ~19 min | ~15 min | ~14 min |
+| Pull request, every emulator from the cache | ~11.5 min | ~6.5 min | ~6.2 min |
+| Pull request, one emulator built (~3.5 min) | ~10–11 min | ~9.5 min | ~9.5 min |
+| Release from `main`, emulators unchanged | ~13 min | ~8.5 min | ~8.2 min |
+| `main`, every emulator built | ~19 min | ~17 min | ~16 min |
 | Runner time per pull request push | ~46 runner-min | ~35 | ~35 |
 
-On a typical pull request, off the longest chain: `key` done at about 0:30, `checks` 1:30,
-`platform` 1:40, the emulator install test 2:10, `repo` 3:20.
+On a typical pull request: `checks` done at about 1:30, `platform` 1:40, the emulator install test
+1:40, `repo` 3:00, then `image` (about 3.5 min) ends the run.
 
 ## Later phases
 
@@ -141,7 +138,7 @@ from `main` only.
 
 | Alternative | Why not |
 |---|---|
-| `image` keeps waiting for `repo` (no key handoff) | Safe and simple, but two to three minutes more on every pull request. It stays the fallback if the handoff is not wanted |
+| A `key` job first, so `image` builds beside `repo`, with a pull request's ephemeral private key handed to `repo` encrypted (a one-day artifact, its passphrase a job output) | Built and withdrawn the same day. A pull request has no secret, so the passphrase had to reach `repo` through a step's `env:` or `run:`, and the runner prints both, values included, before any `::add-mask::` runs: the passphrase was in the public log beside a downloadable artifact, so anyone could sign a repository that a pull request's image trusts. No other channel between jobs is private to the run. About 1.5 to 2 minutes more per pull request is the price |
 | A prebuilt builder image | Freezes the Debian archive (a change of what a build means), its gain is off the longest chain, and pushing it to GHCR from a pull request would publish |
 | A matrix of only the cache misses, with a collect job | Cache entries are bound to their paths and can be evicted between plan and collect, and it gains no wall time |
 | A marker that skips the install test when nothing changed | No gain on a pull request, and it drops a check against the live archive |
@@ -151,11 +148,8 @@ from `main` only.
 ## Consequences
 
 - One run per push, one status check (`ci`) to require, and no release while a check fails.
-- On a pull request an ephemeral private key now leaves its job, encrypted, for one day; nothing
-  trusts it but that pull request's unpublished image. The stable key is still read only on a push
-  to `main`, now by `key` (its public half) and `repo`.
-- A release with no stable key fails in the `key` job, in about half a minute instead of six.
-- `repo` still waits for the emulator install test: deliberate, and off a pull request's longest
-  chain.
-- The branches that only `main` runs (the stable key in `key`, `publish` needing `checks`) are first
-  exercised at the merge; the release tests cover `make-key.sh`'s stable-key path beforehand.
+- Every private key stays in the job that signs; the stable key is read only on a push to `main`,
+  by `repo`.
+- `repo` still waits for the emulator install test, and `image` for `repo`: the longest chain.
+- The branches that only `main` runs (the stable key in `repo`, `publish` needing `checks`) are first
+  exercised at the merge; the release tests cover `sign-repo.sh`'s given-key path beforehand.
