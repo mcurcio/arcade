@@ -43,6 +43,56 @@ def run(*args: str | Path, env: dict[str, str] | None = None, check: bool = True
     return result
 
 
+def gnupg_home(parent: Path) -> dict[str, str]:
+    """An environment with its own GnuPG home under parent, its agent stopped at cleanup by the caller."""
+    home = Path(tempfile.mkdtemp(dir=parent))
+    home.chmod(0o700)
+    return {"GNUPGHOME": str(home)}
+
+
+def fingerprints(path: Path) -> list[str]:
+    """The primary keys' fingerprints in a key file, compared rather than its export bytes."""
+    shown = run("gpg", "--batch", "--with-colons", "--show-keys", path).stdout.splitlines()
+    return [line.split(":")[9] for prev, line in zip([""] + shown, shown) if line.startswith("fpr:") and prev.startswith("pub:")]
+
+
+def new_secret_key(parent: Path) -> tuple[str, str]:
+    """A throwaway armored secret key, as APT_SIGNING_KEY holds the stable one, and its fingerprint."""
+    env = gnupg_home(parent)
+    try:
+        run("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "test key", "ed25519", "sign", "never", env=env)
+        secret = run("gpg", "--batch", "--armor", "--export-secret-keys", env=env).stdout
+        listed = run("gpg", "--batch", "--with-colons", "--list-keys", env=env).stdout
+    finally:
+        run("gpgconf", "--kill", "all", env=env, check=False)
+    return secret, next(line.split(":")[9] for line in listed.splitlines() if line.startswith("fpr:"))
+
+
+def decrypt_handoff(parent: Path, handoff: Path, passphrase: str) -> subprocess.CompletedProcess[str]:
+    """What the repository job does with the key job's handoff (docs/release.md#the-ephemeral-key-handoff)."""
+    env = gnupg_home(parent)
+    try:
+        return run("gpg", "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", passphrase,
+                   "--decrypt", handoff, env=env, check=False)
+    finally:
+        run("gpgconf", "--kill", "all", env=env, check=False)
+
+
+def secret_fingerprints(parent: Path, armored: str) -> list[str]:
+    env = gnupg_home(parent)
+    try:
+        listed = subprocess.run(["gpg", "--batch", "--with-colons", "--import-options", "show-only", "--import"],
+                                input=armored, capture_output=True, text=True, env={**os.environ, **env}, check=True)
+    finally:
+        run("gpgconf", "--kill", "all", env=env, check=False)
+    lines = listed.stdout.splitlines()
+    return [line.split(":")[9] for prev, line in zip([""] + lines, lines) if line.startswith("fpr:") and prev.startswith("sec:")]
+
+
+def has_secret_packets(path: Path) -> bool:
+    return ":secret key packet:" in run("gpg", "--batch", "--list-packets", path).stdout
+
+
 def build_deb(out: Path, package: str, deb_version: str, arch: str, payload: str = "") -> Path:
     root = Path(tempfile.mkdtemp(dir=out.parent))
     (root / "DEBIAN").mkdir()
@@ -101,6 +151,52 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(run(sys.executable, "-I", RELEASE / "version.py", "tag", "v1.4", check=False).returncode, 2)
 
 
+class MakeKeyTest(unittest.TestCase):
+    """make-key.sh: the run's public key, and on a pull request the encrypted handoff (docs/release.md#signing)."""
+
+    def setUp(self) -> None:
+        require_tools()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.pub, self.handoff = self.tmp / "pub", self.tmp / "handoff" / "apt-key-handoff.gpg"
+
+    def test_an_ephemeral_key_leaves_only_encrypted(self) -> None:
+        out = run(RELEASE / "make-key.sh", self.pub, "--handoff", self.handoff,
+                  env={"APT_KEY_HANDOFF_PASS": "correct horse"}).stdout
+        self.assertIn("ephemeral key", out)
+        [fpr] = fingerprints(self.pub / "arcade-archive-keyring.gpg")
+        self.assertEqual(fingerprints(self.pub / "arcade-archive-keyring.asc"), [fpr])
+        for name in ("arcade-archive-keyring.asc", "arcade-archive-keyring.gpg"):
+            self.assertFalse(has_secret_packets(self.pub / name), name)
+        self.assertNotIn(b"PRIVATE KEY", self.handoff.read_bytes())
+        decrypted = decrypt_handoff(self.tmp, self.handoff, "correct horse")
+        self.assertEqual(decrypted.returncode, 0, decrypted.stderr)
+        self.assertEqual(secret_fingerprints(self.tmp, decrypted.stdout), [fpr])
+        self.assertNotEqual(decrypt_handoff(self.tmp, self.handoff, "wrong").returncode, 0)
+
+    def test_a_handoff_needs_a_passphrase(self) -> None:
+        result = run(RELEASE / "make-key.sh", self.pub, "--handoff", self.handoff, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs APT_KEY_HANDOFF_PASS", result.stderr)
+        self.assertFalse(self.handoff.exists())
+
+    def test_the_stable_key_exports_its_public_half_only(self) -> None:
+        secret, fpr = new_secret_key(self.tmp)
+        out = run(RELEASE / "make-key.sh", self.pub, env={"APT_SIGNING_KEY": secret}).stdout
+        self.assertIn("public half of APT_SIGNING_KEY", out)
+        for name in ("arcade-archive-keyring.asc", "arcade-archive-keyring.gpg"):
+            self.assertEqual(fingerprints(self.pub / name), [fpr], name)
+            self.assertFalse(has_secret_packets(self.pub / name), name)
+
+    def test_the_stable_key_is_never_handed_off(self) -> None:
+        secret, _ = new_secret_key(self.tmp)
+        result = run(RELEASE / "make-key.sh", self.pub, "--handoff", self.handoff,
+                     env={"APT_SIGNING_KEY": secret, "APT_KEY_HANDOFF_PASS": "x"}, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--handoff is refused", result.stderr)
+        self.assertFalse(self.handoff.exists())
+
+
 class RepositoryTest(unittest.TestCase):
     """assemble-repo.sh, sign-repo.sh and verify-repo.sh on dummy packages."""
 
@@ -119,15 +215,27 @@ class RepositoryTest(unittest.TestCase):
         dirs = dirs or (self.tmp / "debs-agent", self.tmp / "debs-emulators")
         return run(RELEASE / "assemble-repo.sh", self.debian, self.repo, *dirs, check=check)
 
-    def sign(self, key: str | None = None) -> subprocess.CompletedProcess[str]:
-        return run(RELEASE / "sign-repo.sh", self.repo, self.pub, env={"APT_SIGNING_KEY": key} if key else None)
+    def ephemeral_key(self, pub: Path) -> str:
+        """A pull request's key: make-key.sh's handoff, decrypted as the repository job does."""
+        handoff = self.tmp / f"{pub.name}-handoff.gpg"
+        run(RELEASE / "make-key.sh", pub, "--handoff", handoff, env={"APT_KEY_HANDOFF_PASS": "pass"})
+        decrypted = decrypt_handoff(self.tmp, handoff, "pass")
+        self.assertEqual(decrypted.returncode, 0, decrypted.stderr)
+        return decrypted.stdout
+
+    def sign(self, key: str | None = None, pub: Path | None = None,
+             check: bool = True) -> subprocess.CompletedProcess[str]:
+        pub = pub or self.pub
+        if key is None:
+            key = self.ephemeral_key(pub)
+        return run(RELEASE / "sign-repo.sh", self.repo, pub, env={"APT_SIGNING_KEY": key}, check=check)
 
     def verify(self, keyring: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
         return run(RELEASE / "verify-repo.sh", self.repo, keyring or self.pub / "arcade-archive-keyring.gpg", check=check)
 
     def test_assembled_signed_and_verified(self) -> None:
         self.assemble()
-        self.sign()
+        self.assertIn("signing with APT_SIGNING_KEY", self.sign().stdout)
         names = sorted(p.name for p in self.repo.iterdir())
         self.assertEqual(
             names,
@@ -157,34 +265,42 @@ class RepositoryTest(unittest.TestCase):
 
     def test_each_run_without_a_key_signs_with_its_own(self) -> None:
         self.assemble()
-        self.assertIn("ephemeral key", self.sign().stdout)
-        first = (self.pub / "arcade-archive-keyring.gpg").read_bytes()
-        other = self.tmp / "other-pub"
-        shutil.copytree(self.pub, other)
         self.sign()
-        self.assertNotEqual(first, (self.pub / "arcade-archive-keyring.gpg").read_bytes())
-        result = self.verify(other / "arcade-archive-keyring.gpg", check=False)
+        other = self.tmp / "other-pub"
+        self.sign(pub=other)
+        self.assertNotEqual(fingerprints(self.pub / "arcade-archive-keyring.gpg"),
+                            fingerprints(other / "arcade-archive-keyring.gpg"))
+        result = self.verify(check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("InRelease is not signed by the key", result.stderr)
 
     def test_signs_with_the_given_key(self) -> None:
-        home = self.tmp / "gnupg"
-        home.mkdir(mode=0o700)
-        env = {"GNUPGHOME": str(home)}
-        run("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "test key", "ed25519", "sign", "never", env=env)
-        secret = run("gpg", "--batch", "--armor", "--export-secret-keys", env=env).stdout
-        fingerprint = run("gpg", "--batch", "--with-colons", "--list-keys", env=env).stdout
-        fpr = next(line.split(":")[9] for line in fingerprint.splitlines() if line.startswith("fpr:"))
-        run("gpgconf", "--kill", "all", env=env, check=False)
+        secret, fpr = new_secret_key(self.tmp)
+        run(RELEASE / "make-key.sh", self.pub, env={"APT_SIGNING_KEY": secret})
         self.assemble()
         out = self.sign(secret).stdout
         self.assertIn("signing with APT_SIGNING_KEY", out)
         self.assertIn(fpr, out)
-        # Both public key files hold exactly the given key.
+        # sign-repo.sh writes no key: apt-pubkey stays make-key.sh's, the given key's public half.
         for name in ("arcade-archive-keyring.asc", "arcade-archive-keyring.gpg"):
-            shown = run("gpg", "--batch", "--with-colons", "--show-keys", self.pub / name).stdout
-            self.assertEqual([line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:")], [fpr])
+            self.assertEqual(fingerprints(self.pub / name), [fpr], name)
         self.verify()
+
+    def test_refuses_to_sign_without_a_key(self) -> None:
+        self.assemble()
+        self.ephemeral_key(self.pub)
+        result = run(RELEASE / "sign-repo.sh", self.repo, self.pub, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("APT_SIGNING_KEY is not set", result.stderr)
+        self.assertFalse((self.repo / "InRelease").exists())
+
+    def test_refuses_a_key_that_is_not_the_runs(self) -> None:
+        self.assemble()
+        self.ephemeral_key(self.pub)
+        secret, _ = new_secret_key(self.tmp)
+        result = self.sign(secret, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the signing key is not this run's apt-pubkey", result.stderr)
 
     def test_a_tampered_package_fails(self) -> None:
         self.assemble()

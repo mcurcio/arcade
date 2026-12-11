@@ -132,8 +132,9 @@ workflow then runs the smoke check and compresses the image with xz.
 
 `.github/workflows/image.yml` is `workflow_call`ed by `pipeline.yml` with `version` (the release tag,
 with or without its `v`). It downloads `debs-agent` (exactly one `arcade-agent_*.deb`) and
-`apt-pubkey` (one dearmored `*.gpg`, else one ASCII-armored `*.asc` or `*.gpg`, which it dearmors)
-from the same run, or from the run `artifacts-run-id` names; by hand (`workflow_dispatch`) that id is
+`apt-pubkey` (one dearmored `*.gpg`, else one ASCII-armored `*.asc` or `*.gpg`, which it dearmors;
+the pipeline's `key` job makes it: [release.md#signing](release.md#signing)) from the same run, or
+from the run `artifacts-run-id` names; by hand (`workflow_dispatch`) that id is
 required. It uploads the artifact `image`: `arcade-base-<version>.img.xz` and
 `arcade-base-<version>.img.xz.sha256`.
 

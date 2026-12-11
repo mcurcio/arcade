@@ -63,22 +63,26 @@ particular cabinet.
 ## Releases
 
 Every pull request and every push to `main` runs `pipeline.yml`, which calls each part's reusable
-workflow in order:
+workflow as a graph of jobs, each starting as soon as what it reads exists
+([release.md#the-pipeline](release.md#the-pipeline) has the jobs):
 
-1. **Packages and emulators** build on `ubuntu-24.04-arm`; each job uploads an artifact `debs-<part>`
-   holding only `.deb` files. Emulator packages rebuild only when their pin or build recipe changes
-   and are restored from the cache otherwise.
-2. **Repository**: downloads `debs-*`, assembles a flat apt repository with `apt-ftparchive`
-   (`Packages`, `Release`, `InRelease`, `Release.gpg`), signs it, and uploads `apt-repo` and
-   `apt-pubkey` (ASCII-armored and dearmored `.gpg`). Releases sign with the stable key in the
-   repository secret `APT_SIGNING_KEY` and fail without it; a pull request signs with an ephemeral
-   key and never sees the stable one.
-3. **Image**: downloads `apt-pubkey` and `debs-agent`, builds the base image with rpi-image-gen, and
-   uploads `image` (`arcade-base-<version>.img.xz` and its `.sha256`).
-4. **Publish**, on a push to `main` only: semantic-release computes the version from the Conventional
-   Commits and publishes the release `vX.Y.Z`, holding the apt repository files and the image, then
-   CI reads it back from its URL as apt will. Until `1.0.0` each release is marked as a GitHub
-   prerelease. A pull request stops before publishing: it proves the release would build and install.
+1. **Key**: the run's signing key is made first, and its public half uploaded as `apt-pubkey`
+   (ASCII-armored and dearmored `.gpg`). Releases use the stable key in the repository secret
+   `APT_SIGNING_KEY` and fail without it; a pull request uses an ephemeral key and never sees the
+   stable one.
+2. **Packages and emulators** build on `ubuntu-24.04-arm`; each job uploads an artifact `debs-<part>`
+   (one per emulator module) holding only `.deb` files. Emulator packages rebuild only when their
+   pin or build recipe changes and are restored from the cache otherwise.
+3. **Repository and image**, side by side. The repository job downloads `debs-*`, assembles a flat
+   apt repository with `apt-ftparchive` (`Packages`, `Release`, `InRelease`, `Release.gpg`), signs it
+   with the run's key, checks it against `apt-pubkey` and uploads `apt-repo`. The image job downloads
+   `apt-pubkey` and `debs-agent`, builds the base image with rpi-image-gen, and uploads `image`
+   (`arcade-base-<version>.img.xz` and its `.sha256`).
+4. **Publish**, on a push to `main` only:
+   semantic-release computes the version from the Conventional Commits and publishes the release
+   `vX.Y.Z`, holding the apt repository files and the image, then CI reads it back from its URL as
+   apt will. Until `1.0.0` each release is marked as a GitHub prerelease. A pull request stops before
+   publishing: it proves the release would build and install.
 
 Versions: arcade's own packages carry the release version (`0.1.0`; a pull request's unpublished
 build uses `0.1.0~pr12.34`); emulator packages carry `<upstream>+arcade<N>`.

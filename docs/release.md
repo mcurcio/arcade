@@ -7,10 +7,11 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 
 | File | What it does |
 |---|---|
-| `.github/workflows/pipeline.yml` | The pipeline: version, the parts' workflows, repository, image, publish, verify |
+| `.github/workflows/pipeline.yml` | The pipeline: version, the parts' workflows, key, repository, image, publish, verify |
 | `release/version.py` | A release tag and its Debian version, as `key=value` lines for `$GITHUB_OUTPUT` |
 | `release/assemble-repo.sh` | The flat apt repository from every `.deb` it is given |
-| `release/sign-repo.sh` | `InRelease` and `Release.gpg`, and the public key in both forms |
+| `release/make-key.sh` | This run's signing key: the public half in both forms, and on a pull request the encrypted handoff |
+| `release/sign-repo.sh` | `InRelease` and `Release.gpg`, checked against this run's public key |
 | `release/verify-repo.sh` | Checks a repository, local or at its release URL, as apt reads it |
 | `release/apt-check.sh` | apt itself, in Debian trixie, reads a repository and downloads every package |
 | `release/next-version.sh`, `release/.releaserc.json` | semantic-release's configuration and its version hook |
@@ -27,12 +28,13 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 | `version` | ubuntu-24.04 | [Computes the version](#versions); decides whether this run publishes |
 | `agent`, `platform` | their workflows | Build their packages at the release's Debian version (`debs-agent`, `debs-platform`) |
 | `emulators` | its workflow | Builds or restores the emulator packages (`debs-emulators`), at their own versions |
-| `repo` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing), verifies it, has apt read it over HTTP and [installs it as a cabinet does](#the-install-check); uploads `apt-repo` and `apt-pubkey` |
-| `image` | its workflow | Builds the base image with this run's `debs-agent` and `apt-pubkey`; uploads `image` |
+| `key` | ubuntu-24.04 | Makes this run's [signing key](#signing); uploads its public half as `apt-pubkey` (and on a pull request the encrypted `apt-key-handoff`) |
+| `repo` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing), verifies it, has apt read it over HTTP and [installs it as a cabinet does](#the-install-check); uploads `apt-repo` |
+| `image` | its workflow | Beside `repo`, once `agent` and `key` are done: builds the base image with this run's `debs-agent` and `apt-pubkey`; uploads `image` |
 | `publish` | ubuntu-24.04 | On `main` only: [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets |
 | `verify` | ubuntu-24.04-arm | [Verifies the published release](#verifying-a-release) at its download URL |
 
-`repo` and `image` run whenever there is a version: always on a pull request, and on `main` only when
+`key`, `repo` and `image` run whenever there is a version: always on a pull request, and on `main` only when
 semantic-release finds a commit that calls for a release. Without one, `main` still builds the
 packages (and so keeps the emulator cache warm) at `0.0.0~dev`. `publish` and `verify` run only on
 `main`: a pull request builds and checks everything a release holds, signed with an ephemeral key,
@@ -110,27 +112,51 @@ same file name.
 
 ## Signing
 
-`sign-repo.sh <repo> <pubkey-dir>` signs `Release` twice, as `InRelease` (clear-signed) and
-`Release.gpg` (detached, armored), with SHA-512 digests, and writes the public key as
-`arcade-archive-keyring.asc` (armored) and `arcade-archive-keyring.gpg` (binary: what `Signed-By:`
-and the image take). Both go in the `apt-pubkey` artifact and are published as assets. It then checks
-both signatures with `gpgv` and the public key alone.
+Every run that has a version signs with one key, made first by the `key` job so that the image,
+which bakes in the public half, need not wait for the repository:
 
 | Run | Key |
 |---|---|
-| Push to `main` | The stable key from the repository secret `APT_SIGNING_KEY`; the run fails without it |
-| Pull request | Always an ephemeral key |
+| Push to `main` | The stable key from the repository secret `APT_SIGNING_KEY`; the `key` job fails at once without it |
+| Pull request | An ephemeral key, made in the run |
 
-An ephemeral key is generated in the run (Ed25519, in a temporary GnuPG home that is deleted on
-exit) and only its public half leaves the job. Every repository is signed either way, and an image
-trusts exactly the key its own run baked in. A release signed with a one-off key would strand every
-card flashed from it at the next release, which is why `main` refuses to publish without the stable
-key.
+`make-key.sh <pubkey-dir> [--handoff <file>]` writes the key's public half as
+`arcade-archive-keyring.asc` (armored) and `arcade-archive-keyring.gpg` (binary: what `Signed-By:`
+and the image take): the `apt-pubkey` artifact, which is also published as assets. With
+`APT_SIGNING_KEY` set it imports that key, requires exactly one secret key and exports only its public
+half; it refuses `--handoff`, so the stable private key is never written out. Without it, it
+generates an Ed25519 key in a temporary GnuPG home (deleted on exit).
 
-Pull requests never get the stable key, so nothing a pull request builds can be installed by a
-cabinet that trusts it. A collaborator who can push a branch could still change `pipeline.yml` to read the
-secret; to close that, move `APT_SIGNING_KEY` into a GitHub environment that only `main` may deploy
-to, and name the environment on the `repo` job.
+`APT_SIGNING_KEY=<key> sign-repo.sh <repo> <pubkey-dir>` signs `Release` twice, as `InRelease`
+(clear-signed) and `Release.gpg` (detached, armored), with SHA-512 digests. It requires the key and
+writes no public key: it checks both signatures with `gpgv` against `<pubkey-dir>`'s
+`arcade-archive-keyring.gpg` alone, as apt will, and fails with "the signing key is not this run's
+apt-pubkey" if they do not verify. Since the image's smoke check compares its keyring with the same
+`apt-pubkey` ([image](image.md#what-the-smoke-check-proves)), the repository and the image provably
+share one key.
+
+An image trusts exactly the key its own run baked in. A release signed with a one-off key would
+strand every card flashed from it at the next release, which is why `main` refuses to publish
+without the stable key.
+
+### The ephemeral key handoff
+
+On a pull request the `repo` job must sign with the key the `key` job made. `make-key.sh --handoff`
+writes the ephemeral private key only encrypted (`gpg --symmetric`, AES256) with a passphrase the
+`key` job draws at random (`openssl rand -hex 32`). The ciphertext is the artifact `apt-key-handoff`,
+kept one day, GitHub's minimum; the passphrase travels only as a job output to the same run's `repo`
+job, which masks it, decrypts the key into a shell variable and signs in the same step, so the
+plaintext key never touches a disk. Nothing trusts that key except the same pull request's
+unpublished image artifact. (Without the handoff, `image` would wait for `repo` again, about two to
+three minutes more per pull request.)
+
+### Who may read the stable key
+
+The stable key is read only when the event is a push to `main`, by `key` (to export its public
+half) and `repo` (to sign); a pull request's workflow never sees it, so nothing a pull request
+builds can be installed by a cabinet that trusts it. A collaborator who can push a branch could
+still change `pipeline.yml` to read the secret; to close that, move `APT_SIGNING_KEY` into a GitHub
+environment that only `main` may deploy to, and name the environment on the `key` and `repo` jobs.
 
 ### The stable signing key
 
@@ -145,7 +171,8 @@ It generates an Ed25519 key without a passphrase in a temporary GnuPG home, stor
 private key as the repository secret `APT_SIGNING_KEY` (`gh secret set`), and leaves two files in the
 current directory: `arcade-archive-key.secret.asc` (store it offline, then delete it) and
 `arcade-archive-keyring.asc` (the public key). The next release from `main` is signed with it, and
-its image bakes it in. Set it before the first merge to `main`.
+its image bakes it in. Set it before the first merge to `main`: without it the `key` job fails
+the release run within its first minute.
 
 Images trust the key they were built with, so changing the key later means reflashing every cabinet:
 keep the private key backed up.
@@ -213,8 +240,12 @@ shellcheck release/*.sh
 ```
 
 The tests build dummy `.deb` files with `~` and `+` in their versions, assemble, sign (with an
-ephemeral key and with a given key) and verify them, and check that a tampered package, a tampered
-index, a missing package and the wrong key each fail. A missing tool
+ephemeral key decrypted from `make-key.sh`'s handoff, and with a given key) and verify them, and
+check that a tampered package, a tampered index, a missing package and the wrong key each fail. For
+the keys: the handoff decrypts, with its passphrase only, to exactly the key whose public half
+`apt-pubkey` holds, and `apt-pubkey` holds no secret packet; with a given key `make-key.sh` exports
+only its public half and refuses `--handoff`; `sign-repo.sh` refuses to sign without a key and with
+a key other than `apt-pubkey`'s. They compare fingerprints, never export bytes. A missing tool
 fails the tests, naming it. `checks.yml` runs them as the `release` entry of its `unit` matrix.
 
 What only CI proves: the parts' real packages in one repository, the image, the upload to GitHub,
