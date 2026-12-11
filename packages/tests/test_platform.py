@@ -220,7 +220,7 @@ class GenerateTest(unittest.TestCase):
 
     def test_es_settings_theme(self) -> None:
         text = (self.share / "emulationstation" / "es_settings.cfg").read_text()
-        self.assertIn('<string name="ThemeSet" value="carbon" />', text)
+        self.assertIn('<string name="ThemeSet" value="carbon-2021" />', text)
         self.assertNotIn("@", text)
 
 

@@ -24,7 +24,7 @@ def profile_url(paths: Paths) -> str:
     """
     url = DEFAULT_PROFILE_URL
     try:
-        text = paths.arcade_conf.read_text(encoding="utf-8")
+        text = paths.arcade_conf.read_text(encoding="utf-8-sig")  # a byte order mark is not part of a key
     except FileNotFoundError:
         return url
     for raw in text.splitlines():

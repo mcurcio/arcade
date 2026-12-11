@@ -13,6 +13,15 @@ class ArcadeConf(CabinetTest):
         self.write("boot/firmware/arcade.conf", "# comment\n\nother=1\nprofile = http://nas.example/p.json\n")
         self.assertEqual(fetch.profile_url(self.paths), "http://nas.example/p.json")
 
+    def test_byte_order_mark_is_ignored(self):
+        (self.root / "boot/firmware").mkdir(parents=True)
+        (self.root / "boot/firmware/arcade.conf").write_bytes(b"\xef\xbb\xbfprofile=http://nas.example/p.json\n")
+        self.assertEqual(fetch.profile_url(self.paths), "http://nas.example/p.json")
+
+    def test_profile_with_a_byte_order_mark_parses(self):
+        from arcade_agent import profile
+        self.assertEqual(profile.parse(b'\xef\xbb\xbf{"release": "v0.1.0"}'), {"release": "v0.1.0"})
+
     def test_empty_value_keeps_default(self):
         self.write("boot/firmware/arcade.conf", "profile=\n")
         self.assertEqual(fetch.profile_url(self.paths), fetch.DEFAULT_PROFILE_URL)

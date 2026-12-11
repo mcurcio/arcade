@@ -155,7 +155,7 @@ class Theme(CabinetTest):
         out = render.render(example_profile(), Defaults.load(self.paths), self.paths, [])
         text = out.files[self.root / CFG / "all/emulationstation/es_settings.cfg"]
         self.assertEqual(text, '<?xml version="1.0"?>\n<bool name="ShowHelpPrompts" value="true" />\n'
-                               '<string name="ThemeSet" value="carbon" />\n')
+                               '<string name="ThemeSet" value="carbon-2021" />\n')
         self.assertTrue(out.frontend_settings_changed)
 
     def test_new_settings_file(self):

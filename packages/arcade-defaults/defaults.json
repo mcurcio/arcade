@@ -69,6 +69,6 @@
     "atari2600": "crt-pi",
     "n64": "crt-pi"
   },
-  "theme": "carbon",
+  "theme": "carbon-2021",
   "updates": {"window": "03:00-05:00"}
 }

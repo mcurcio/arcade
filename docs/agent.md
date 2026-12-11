@@ -231,7 +231,7 @@ From `arcade-defaults` (owned by the platform part):
     "hotkeys": {"enable": "p1.coin", "exit": "p1.start"},
     "layouts": {"snes": "snes"},
     "shaders": {"arcade": "crt-pi"},
-    "theme": "carbon",
+    "theme": "carbon-2021",
     "updates": {"window": "03:00-05:00"}
   }
   ```

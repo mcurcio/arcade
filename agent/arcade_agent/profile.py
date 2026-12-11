@@ -27,7 +27,9 @@ def bundled_schema_text() -> str:
 
 def parse(data: bytes) -> dict[str, Any]:
     try:
-        value = json.loads(data.decode("utf-8"))
+        # utf-8-sig: a profile saved by an editor that writes a byte order mark (Windows Notepad, on
+        # the FAT boot partition) is still the owner's profile.
+        value = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ProfileError(f"not JSON: {error}") from None
     if not isinstance(value, dict):

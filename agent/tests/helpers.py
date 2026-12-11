@@ -48,7 +48,7 @@ DEFAULTS = {
     "layouts": {s: "pad" for s in ("arcade", "nes", "snes", "megadrive", "gb", "gba", "psx", "pcengine",
                                    "atari2600", "n64")},
     "shaders": {"arcade": "crt-pi"},
-    "theme": "carbon",
+    "theme": "carbon-2021",
     "updates": {"window": "02:00-04:00"},
 }
 PAD_LAYOUT = {"buttons": {"b": "p1.b1", "a": "p1.b2", "y": "p1.b3", "x": "p1.b4", "l": "p1.b5", "r": "p1.b6",
