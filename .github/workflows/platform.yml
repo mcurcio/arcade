@@ -1,5 +1,5 @@
-# The platform packages: the kernel-pin check, then arcade-controlblock (arm64), arcade-defaults and
-# arcade (all), built in Debian trixie on an arm64 runner, installed in a fresh trixie container, and
+# The platform packages: arcade-controlblock (arm64), arcade-defaults and arcade (all), built in the
+# frozen Debian trixie toolchain on an arm64 runner, installed in a fresh trixie container, and
 # uploaded as the artifact `debs-platform` (docs/platform.md#ci); the unit tests run once per push in
 # checks.yml. Called by pipeline.yml with the release's Debian version; runnable by hand.
 name: platform
@@ -12,6 +12,11 @@ on:
         type: string
         required: false
         default: 0.0.0~dev
+      epoch:
+        description: SOURCE_DATE_EPOCH of the build (docs/release.md#reproducible-bytes); empty for the last commit's time
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
     inputs:
       version:
@@ -19,14 +24,14 @@ on:
         type: string
         required: false
         default: 0.0.0~dev
+      epoch:
+        description: SOURCE_DATE_EPOCH of the build (docs/release.md#reproducible-bytes); empty for the last commit's time
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
-
-env:
-  # The cabinet runs Raspberry Pi OS trixie, which is Debian trixie plus Raspberry Pi's archive: the
-  # driver is built and installed against Debian trixie's libraries, not the runner's Ubuntu ones.
-  TRIXIE: debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 
 jobs:
   debs:
@@ -36,21 +41,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 1
-      # First, so a pinned kernel that left Raspberry Pi's archive fails the packages, and with them the
-      # repository; it warns when a newer one is there (docs/platform.md#the-kernel-pin).
-      - name: The kernel pin
-        run: python3 -I packages/arcade-controlblock/check-kernel-pin.py
-      - name: Build in Debian trixie (arm64)
+      # The frozen Debian trixie toolchain (release/tools.Dockerfile): the driver is built against
+      # Debian trixie's libraries, as the cabinet's Raspberry Pi OS has them, not the runner's Ubuntu
+      # ones, and the same inputs and epoch give the same bytes (docs/platform.md#ci).
+      - uses: ./.github/actions/tools-container
+      - name: Build in the tools container (arm64)
         env:
           VERSION: ${{ inputs.version || '0.0.0~dev' }}
+          SOURCE_DATE_EPOCH: ${{ inputs.epoch }}
         run: |
           mkdir -p "$RUNNER_TEMP/debs"
-          docker run --rm -e VERSION -e ARCADE_SKIP_TESTS=1 -e OWNER="$(id -u):$(id -g)" \
-            -v "$PWD:/src" -v "$RUNNER_TEMP/debs:/out" -w /src "$TRIXIE" sh -euc '
-              apt-get update -q
-              DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-                build-essential debhelper dpkg-dev python3 git ca-certificates cmake libgpiod-dev libjsoncpp-dev lintian
-              git config --global --add safe.directory /src
+          docker run --rm -e VERSION -e SOURCE_DATE_EPOCH -e ARCADE_SKIP_TESTS=1 -e OWNER="$(id -u):$(id -g)" \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/debs:/out" -w /src arcade-tools sh -euc '
               for package in arcade-defaults arcade arcade-controlblock; do
                 packages/build-deb.sh "$package" "$VERSION" /out
               done
@@ -78,7 +80,9 @@ jobs:
           rm -rf x
       - name: Install in a fresh Debian trixie
         run: |
-          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/debs:/debs:ro" "$TRIXIE" \
+          # The bare trixie's one home is release/tools.Dockerfile's ARG TRIXIE.
+          trixie=$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/debs:/debs:ro" "$trixie" \
             sh /src/packages/install-check.sh /debs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -270,8 +270,10 @@ alone (only a priority of 1000 or more downgrades). That version is the one the 
 when this release's packages were checked; the driver itself does not build against the kernel.
 **Unproven on hardware**: nothing here has run with this kernel on a ControlBlock.
 
-[`check-kernel-pin.py`](../packages/arcade-controlblock/check-kernel-pin.py) runs in CI: it fails
-when the pinned version is no longer in the archive and warns when a newer one is there. Moving
+[`check-kernel-pin.py`](../packages/arcade-controlblock/check-kernel-pin.py) runs in CI, in
+`checks.yml`'s lint job on every push (a live check: it must not skip with a cached platform
+build), and `publish` waits for it: it fails when the pinned version is no longer in the archive
+and warns when a newer one is there. Moving
 the pin is a change to `kernel.pref` after the new kernel has been tried with the board.
 
 ## arcade
@@ -322,19 +324,17 @@ for ([release](release.md#the-pipeline)).
 
 ## CI
 
-[`.github/workflows/platform.yml`](../.github/workflows/platform.yml), `workflow_call` (input
-`version`) and `workflow_dispatch`, one job on `ubuntu-24.04-arm`:
-
-1. the kernel-pin check, first, so a pin that left the archive fails the packages and with them the
-   repository;
-2. in a `debian:trixie` container pinned by digest (the cabinet's
-   libraries, not the runner's Ubuntu ones): the three packages built, `lintian --fail-on error`;
-   then the packages checked (count, architecture, version, the metapackage's dependency, an
-   aarch64 driver binary, the schema copy), installed in a fresh trixie container by
-   [`install-check.sh`](../packages/install-check.sh) (dependencies resolve, the driver's
-   libraries load, the user and its folders, `arcade.txt` written and emptied, the units pass
-   `systemd-analyze verify`, the prepare step seeds), and uploaded as the artifact
-   `debs-platform`.
+[`.github/workflows/platform.yml`](../.github/workflows/platform.yml), `workflow_call` (inputs
+`version` and `epoch`, the build's `SOURCE_DATE_EPOCH`) and `workflow_dispatch`, one job on
+`ubuntu-24.04-arm`: in the frozen trixie toolchain ([`release/tools.Dockerfile`](../release/tools.Dockerfile),
+the cabinet's libraries rather than the runner's Ubuntu ones; [reproducible bytes](release.md#reproducible-bytes)),
+the three packages built, `lintian --fail-on error`; then the packages checked (count,
+architecture, version, the metapackage's dependency, an aarch64 driver binary, the schema copy),
+installed in a fresh trixie container (the image `ARG TRIXIE` in that file names) by
+[`install-check.sh`](../packages/install-check.sh) (dependencies resolve, the driver's libraries
+load, the user and its folders, `arcade.txt` written and emptied, the units pass `systemd-analyze
+verify`, the prepare step seeds), and uploaded as the artifact `debs-platform`. The kernel pin is
+checked in `checks.yml` ([the kernel pin](#the-kernel-pin)).
 
 Locally, the arch:all packages build on any Debian with debhelper; the driver's recipe can be
 proven on amd64 by building a copy with `Architecture: amd64` in its `debian/control`.

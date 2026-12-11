@@ -40,6 +40,11 @@ jobs:
       - name: actionlint
         if: ${{ !cancelled() }}
         run: actionlint -color
+      # A live check against Raspberry Pi's archive, so it runs on every push here rather than with
+      # the platform build, which a cache hit skips (docs/platform.md#the-kernel-pin).
+      - name: kernel pin
+        if: ${{ !cancelled() }}
+        run: python3 -I packages/arcade-controlblock/check-kernel-pin.py
       # Every tracked shell script, whichever part owns it.
       - name: shellcheck
         if: ${{ !cancelled() }}

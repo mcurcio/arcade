@@ -1,0 +1,56 @@
+# The frozen toolchain, release/tools.Dockerfile, as the local image `arcade-tools`
+# (docs/release.md#reproducible-bytes): restored from its cache entry when the caller names one,
+# else built from the file and saved under a run-suffixed key. The file pins everything a rebuild
+# reads, so a rebuilt container is the same toolchain as the cached one.
+name: tools container
+description: Loads or builds release/tools.Dockerfile as the docker image arcade-tools
+
+inputs:
+  key:
+    description: The exact cache entry key to restore (from the pipeline's plan); empty builds it
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: The entry's key prefix
+      id: prefix
+      shell: bash
+      # docs/release.md#caches-and-proofs: the prefix hashes the Dockerfile's bytes.
+      run: echo "prefix=tools-v1-$(dpkg --print-architecture)-$(sha256sum release/tools.Dockerfile | cut -c1-16)" >> "$GITHUB_OUTPUT"
+    - id: restore
+      if: inputs.key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/tools-container
+        key: ${{ inputs.key }}
+    - name: Load or build
+      id: load
+      shell: bash
+      env:
+        KEY: ${{ inputs.key }}
+        MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        PREFIX: ${{ steps.prefix.outputs.prefix }}
+      run: |
+        if [ -n "$KEY" ] && [ "$MATCHED" = "$KEY" ]; then
+          case $KEY in "$PREFIX"-*) ;; *) echo "::error::$KEY is not an entry of $PREFIX"; exit 1 ;; esac
+          zstd -dc "$RUNNER_TEMP/tools-container/image.tar.zst" | docker load
+          echo "tools container: from cache key \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "built=false" >> "$GITHUB_OUTPUT"
+        else
+          # A missing entry was evicted since the plan looked: building is the same toolchain.
+          [ -z "$KEY" ] || echo "::warning::tools container entry $KEY is gone; building it from release/tools.Dockerfile"
+          docker build --tag arcade-tools --file release/tools.Dockerfile release
+          mkdir -p "$RUNNER_TEMP/tools-container"
+          docker save arcade-tools | zstd -T0 -3 -o "$RUNNER_TEMP/tools-container/image.tar.zst"
+          echo "tools container: built from release/tools.Dockerfile" >> "$GITHUB_STEP_SUMMARY"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+        fi
+    # Saved under this run's own key (docs/release.md#caches-and-proofs); when two jobs of one run
+    # both build it, the second save is refused and warns, which is harmless.
+    - if: steps.load.outputs.built == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/tools-container
+        key: ${{ steps.prefix.outputs.prefix }}-${{ github.run_id }}-${{ github.run_attempt }}

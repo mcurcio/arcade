@@ -50,12 +50,13 @@ TAG = re.compile(
     rf"^v(?P<core>{SEMVER})(-pr\.((?P<pr>{NUMBER})\.(?P<run>{NUMBER})|c(?P<id>[0-9a-f]{{{ID_LENGTH}}})))?$"
 )
 
-# What the build id hashes besides the trees below (docs/release.md#versions). The workflows that
-# build the packages are inputs: their build steps (flags, environment) change the bytes.
+# What the build id hashes besides the trees below (docs/release.md#versions). The toolchain and the
+# workflows that build the packages are inputs: their build steps (flags, environment) change the bytes.
 ID_TREES = ("agent", "packages")
 ID_FILES = (
     "schema/profile.schema.json",
     "release/version.py",
+    "release/tools.Dockerfile",
     ".github/workflows/agent.yml",
     ".github/workflows/platform.yml",
 )

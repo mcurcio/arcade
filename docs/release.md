@@ -18,6 +18,7 @@ pull request checks on the way, and how to change that. The flow in one paragrap
 | `release/package.json`, `release/package-lock.json`, `release/.nvmrc` | semantic-release and its plugins, pinned; the Node.js major |
 | `.github/actions/semantic-release/action.yml` | Node.js, the baseline tag, then semantic-release or its dry run: what `version` and `publish` run |
 | `release/new-signing-key.sh` | Makes the stable signing key and stores it as a secret |
+| `release/tools.Dockerfile`, `.github/actions/tools-container/` | The frozen toolchain own packages build in, and the action that loads or builds it ([reproducible bytes](#reproducible-bytes)) |
 
 ## The pipeline
 
@@ -80,7 +81,8 @@ the SHA-256 of a canonical JSON (sorted keys) of everything arcade's own package
 
 - the git blob id (`git ls-files -s`) of every tracked file under `agent/` and `packages/`, except
   tests, caches and build output (the emulators part's `NOT_INPUTS` rule, plus `dist`);
-- `schema/profile.schema.json` and `release/version.py`;
+- `schema/profile.schema.json`, `release/version.py` and the frozen toolchain,
+  `release/tools.Dockerfile` ([reproducible bytes](#reproducible-bytes));
 - the output of `packages/emulator-depends.py` (the emulator versions the metapackage names);
 - `.github/workflows/agent.yml` and `.github/workflows/platform.yml`, whose build steps (flags,
   environment, the package loop) change the bytes. `pipeline.yml` passes the builds only the
@@ -90,6 +92,28 @@ On a pull request it is computed on the merge commit. The same inputs therefore 
 version, which is what lets a preview's packages and image be cached by version. A unit test fails
 if a file a package ships is one the id ignores. The older form `v0.1.0-pr.<PR>.<run>` stays valid in the schema, since one such tag was
 published, and sorts below every build-id preview.
+
+### Reproducible bytes
+
+A version must never name two different builds, so the same build id must give the same bytes
+whenever it is built again (a cache entry evicted, another run). Three things hold it:
+
+- **A frozen toolchain.** `agent.yml` and `platform.yml` build inside
+  [`release/tools.Dockerfile`](../release/tools.Dockerfile)'s container: Debian trixie at a pinned
+  image digest (`ARG TRIXIE`), its apt reading `snapshot.debian.org` at a pinned time
+  (`ARG SNAPSHOT`) instead of the archive of the day. The file alone fixes every tool and library,
+  and it is an input of the build id. The composite action
+  [`.github/actions/tools-container`](../.github/actions/tools-container/action.yml) loads it from
+  its cache entry or builds it. `ARG TRIXIE` is also the one home of the bare trixie that the
+  install checks run in.
+- **A fixed epoch.** The pipeline passes `SOURCE_DATE_EPOCH`: `PREVIEW_EPOCH` (a constant in
+  `version.py`) for a preview, the release commit's committer time for a release. The changelog
+  date and every file time in the package come from it.
+- **No build path in the bytes.** dpkg's `fixfilepath` strips it, and the driver's upstream
+  (ControlBlockService2) is fetched by full commit.
+
+To move the toolchain (a new trixie point release, a security fix in a build tool), change
+`TRIXIE` or `SNAPSHOT` in that file: every own package then gets a new build id.
 
 On `main`, the `version` job runs semantic-release in dry-run mode; its `verifyRelease` hook,
 `release/next-version.sh`, writes the version it computed. The `publish` job runs it again for

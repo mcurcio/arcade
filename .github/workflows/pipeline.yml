@@ -27,10 +27,6 @@ defaults:
   run:
     shell: bash
 
-env:
-  # Debian trixie, as the cabinet's Raspberry Pi OS: apt here reads the repository as the cabinet's does.
-  TRIXIE: debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
-
 jobs:
   # One job for both events, with steps chosen by the event, rather than one job per event: a job
   # whose ancestors include a skipped job is itself skipped unless its `if` says otherwise, so a
@@ -46,6 +42,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       plain: ${{ steps.version.outputs.plain }}
       debian: ${{ steps.version.outputs.debian }}
+      epoch: ${{ steps.version.outputs.epoch }}
       # Only main publishes, and only a release; a preview's build is checked and kept as workflow artifacts.
       publish: ${{ github.event_name == 'push' && steps.version.outputs.flavor == 'release' }}
     steps:
@@ -87,12 +84,14 @@ jobs:
     uses: ./.github/workflows/agent.yml
     with:
       version: ${{ needs.version.outputs.debian }}
+      epoch: ${{ needs.version.outputs.epoch }}
 
   platform:
     needs: version
     uses: ./.github/workflows/platform.yml
     with:
       version: ${{ needs.version.outputs.debian }}
+      epoch: ${{ needs.version.outputs.epoch }}
 
   # Emulator packages carry their own <upstream>+arcade<N> versions, not the release's.
   emulators:
@@ -141,7 +140,7 @@ jobs:
           python3 -I -m http.server --bind 127.0.0.1 --directory "$RUNNER_TEMP/apt-repo" 8080 > "$RUNNER_TEMP/http.log" 2>&1 &
           for _ in $(seq 50); do curl -fsS -o /dev/null http://127.0.0.1:8080/Release && break; sleep 0.2; done
           docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
-            "$TRIXIE" bash /release/apt-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg "$DEBIAN"
+            "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /release/apt-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg "$DEBIAN"
           cat "$RUNNER_TEMP/http.log"
       - name: A cabinet's install from it (every part together)
         env:
@@ -149,7 +148,7 @@ jobs:
         # The http.server from the step above still serves the repository (docs/release.md#the-install-check).
         run: |
           docker run --rm --network host -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD:/src:ro" \
-            "$TRIXIE" bash /src/release/install-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg \
+            "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /src/release/install-check.sh http://127.0.0.1:8080/ /key/arcade-archive-keyring.gpg \
             "$DEBIAN" /src/examples/profile.example.json
       - name: Summary
         run: |
@@ -284,7 +283,7 @@ jobs:
       - name: apt in Debian trixie reads the release
         run: |
           docker run --rm -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
-            "$TRIXIE" bash /release/apt-check.sh "$BASE" /key/arcade-archive-keyring.gpg "$DEBIAN"
+            "$(sed -n 's/^ARG TRIXIE=//p' release/tools.Dockerfile)" bash /release/apt-check.sh "$BASE" /key/arcade-archive-keyring.gpg "$DEBIAN"
 
   # The one status check a branch rule needs to require: it fails when any job failed or was
   # cancelled, and passes when jobs were skipped as they should be (no version, a pull request's
