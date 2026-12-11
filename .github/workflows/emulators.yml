@@ -1,0 +1,109 @@
+# The emulator packages (docs/emulators.md): one job per RetroPie-Setup module, built on an arm64
+# runner inside a Raspberry Pi OS (trixie) container, restored from the cache when nothing it is
+# built from changed; an install test of all of them together; one artifact, debs-emulators, holding
+# only .deb files (docs/architecture.md#releases). pipeline.yml calls it; it can also run by hand.
+name: emulators
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # A recipe or pin change without a version bump fails here, before anything builds
+      # (docs/emulators.md#versions-and-the-inputs-lock).
+      - run: python3 -I emulators/tools/pins.py check
+      - id: matrix
+        run: python3 -I emulators/tools/pins.py matrix >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build ${{ matrix.module }}
+    needs: plan
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    # An optional module (n64) may fail without failing the run; the install test and the merged
+    # artifact then go without it (docs/emulators.md#modules-known-to-fail).
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out
+          key: ${{ matrix.cache_key }}
+      - name: build in a Raspberry Pi OS container
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          MODULE: ${{ matrix.module }}
+        run: |
+          docker run --rm -e MODULE -v "$PWD:/src" -w /src debian:trixie \
+            bash -c 'emulators/build/container.sh && emulators/build/build-module.sh "$MODULE" out'
+          sudo chown -R "$(id -u):$(id -g)" out
+      - name: check the package
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          shopt -s nullglob
+          debs=(out/*.deb)
+          if [ "${#debs[@]}" -ne 1 ]; then
+            echo "expected one .deb in out/, found ${#debs[@]}" >&2
+            exit 1
+          fi
+          deb="${debs[0]}"
+          dpkg-deb --info "$deb"
+          test "$(dpkg-deb --field "$deb" Package)" = "$PACKAGE"
+          test "$(dpkg-deb --field "$deb" Version)" = "$VERSION"
+          dpkg-deb --contents "$deb" | grep -q "usr/share/arcade-retropie/fragments/$PACKAGE/manifest.json"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out
+          key: ${{ matrix.cache_key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debs-emulators-${{ matrix.module }}
+          path: out/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  install-test:
+    name: install test
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: debs-emulators-*
+          merge-multiple: true
+          path: debs
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:trixie \
+            bash -c 'emulators/build/container.sh && emulators/build/install-test.sh debs'
+
+  merge:
+    name: debs-emulators
+    needs: install-test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debs-emulators
+          pattern: debs-emulators-*
+          delete-merged: true
+          retention-days: 7

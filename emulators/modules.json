@@ -1,0 +1,292 @@
+{
+  "retropie_setup": {
+    "url": "https://github.com/RetroPie/RetroPie-Setup.git",
+    "commit": "27e63d151fedabcbf7d7c56c79bfe24a9480214b",
+    "version": "4.8.12",
+    "date": "20261205"
+  },
+  "platform": "rpi5",
+  "modules": [
+    {
+      "module": "common",
+      "package": "arcade-retropie-common",
+      "kind": "common",
+      "version": "4.8.12+git20261205.27e63d1",
+      "revision": 1,
+      "inputs": "6ba6fb6eb22bff99"
+    },
+    {
+      "module": "runcommand",
+      "package": "arcade-runcommand",
+      "pins": {
+        "kmsxx": {
+          "url": "https://github.com/cmitu/kmsxx",
+          "branch": "retropie",
+          "commit": "4ff33a88cbb503cca80087fe934de17861d4b92a"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "dialog",
+        "fbi",
+        "fbset"
+      ],
+      "version": "4.8.12+git20261205.27e63d1",
+      "revision": 1,
+      "inputs": "51ce213073b38f2c"
+    },
+    {
+      "module": "retroarch",
+      "package": "arcade-retroarch",
+      "pins": {
+        "retroarch": {
+          "url": "https://github.com/retropie/RetroArch.git",
+          "branch": "retropie-v1.19.0",
+          "commit": "0832a8d18b90ebdfd3948748d5615a74b667828b"
+        }
+      },
+      "base": "1.19.0",
+      "depends": [
+        "arcade-retropie-common"
+      ],
+      "owned": [
+        "/opt/retropie/configs/all/retroarch/shaders",
+        "/opt/retropie/configs/all/retroarch/assets",
+        "/opt/retropie/configs/all/retroarch/cores"
+      ],
+      "version": "1.19.0+git20260505.0832a8d",
+      "revision": 1,
+      "inputs": "b18dc3155731e19f"
+    },
+    {
+      "module": "emulationstation",
+      "package": "arcade-emulationstation",
+      "pins": {
+        "emulationstation": {
+          "url": "https://github.com/RetroPie/EmulationStation",
+          "branch": "stable",
+          "commit": "a31c36a77b385a6ea3f6667e75ef468ff79678a6"
+        }
+      },
+      "base": "2.11.2",
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-runcommand",
+        "xmlstarlet"
+      ],
+      "version": "2.11.2+git20260923.a31c36a",
+      "revision": 1,
+      "inputs": "fbe3e4bf79c7bc4d"
+    },
+    {
+      "module": "lr-fbneo",
+      "package": "arcade-lr-fbneo",
+      "pins": {
+        "lr-fbneo": {
+          "url": "https://github.com/libretro/FBNeo.git",
+          "branch": "master",
+          "commit": "5547052b209b5a5291aa087b5ab4f36c3904b78e"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "1.0.0.02+git20261210.5547052",
+      "revision": 1,
+      "inputs": "2f11c177ae959ba0"
+    },
+    {
+      "module": "lr-mame2003-plus",
+      "package": "arcade-lr-mame2003-plus",
+      "pins": {
+        "lr-mame2003-plus": {
+          "url": "https://github.com/libretro/mame2003-plus-libretro.git",
+          "branch": "master",
+          "commit": "cc209dad7fdb56bf66adde3f3cd93588a062d25c"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20261210.cc209da",
+      "revision": 1,
+      "inputs": "17f247b7cc054cb6"
+    },
+    {
+      "module": "lr-fceumm",
+      "package": "arcade-lr-fceumm",
+      "pins": {
+        "lr-fceumm": {
+          "url": "https://github.com/libretro/libretro-fceumm.git",
+          "branch": "master",
+          "commit": "fb919fb6fa881aaa6279b765d480220579e5c606"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20261122.fb919fb",
+      "revision": 1,
+      "inputs": "6fb0064ffa3e58fc"
+    },
+    {
+      "module": "lr-snes9x",
+      "package": "arcade-lr-snes9x",
+      "pins": {
+        "lr-snes9x": {
+          "url": "https://github.com/libretro/snes9x.git",
+          "branch": "master",
+          "commit": "f79edacc82d318420d463403b02bd7f4c2582566"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "1.53+git20261206.f79edac",
+      "revision": 1,
+      "inputs": "e4ff3dda457d6168"
+    },
+    {
+      "module": "lr-genesis-plus-gx",
+      "package": "arcade-lr-genesis-plus-gx",
+      "pins": {
+        "lr-genesis-plus-gx": {
+          "url": "https://github.com/libretro/Genesis-Plus-GX.git",
+          "branch": "master",
+          "commit": "51348f65738b0c75f4b8b4488fbc67645e3769af"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20261125.51348f6",
+      "revision": 1,
+      "inputs": "1b789fca475f261f"
+    },
+    {
+      "module": "lr-gambatte",
+      "package": "arcade-lr-gambatte",
+      "pins": {
+        "lr-gambatte": {
+          "url": "https://github.com/libretro/gambatte-libretro.git",
+          "branch": "master",
+          "commit": "b14881d382d251c75dcf465ccc9e0f1e1bb39ca9"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20261127.b14881d",
+      "revision": 1,
+      "inputs": "39cb3322407fa729"
+    },
+    {
+      "module": "lr-mgba",
+      "package": "arcade-lr-mgba",
+      "pins": {
+        "lr-mgba": {
+          "url": "https://github.com/libretro/mgba.git",
+          "branch": "master",
+          "commit": "0756cfb071bf1031b60777cfa02efa360a015c32"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20261208.0756cfb",
+      "revision": 1,
+      "inputs": "ed9ffff51b6dd6a0"
+    },
+    {
+      "module": "lr-pcsx-rearmed",
+      "package": "arcade-lr-pcsx-rearmed",
+      "pins": {
+        "lr-pcsx-rearmed": {
+          "url": "https://github.com/libretro/pcsx_rearmed.git",
+          "branch": "master",
+          "commit": "739260736b4d6ab22921ffd2391762476199c434"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20261207.7392607",
+      "revision": 1,
+      "inputs": "6c48467886167212"
+    },
+    {
+      "module": "lr-beetle-pce-fast",
+      "package": "arcade-lr-beetle-pce-fast",
+      "pins": {
+        "lr-beetle-pce-fast": {
+          "url": "https://github.com/libretro/beetle-pce-fast-libretro.git",
+          "branch": "master",
+          "commit": "2e08e70fdb558ad865b738d48ffab5b03c4716e7"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20261127.2e08e70",
+      "revision": 1,
+      "inputs": "c4c3b030f8cf62a9"
+    },
+    {
+      "module": "lr-stella2014",
+      "package": "arcade-lr-stella2014",
+      "pins": {
+        "lr-stella2014": {
+          "url": "https://github.com/libretro/stella2014-libretro.git",
+          "branch": "master",
+          "commit": "7d1361e407e63f29e52892655069e5fb4096e691"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "version": "0+git20260904.7d1361e",
+      "revision": 1,
+      "inputs": "b6081b025859a18a"
+    },
+    {
+      "module": "lr-mupen64plus-next",
+      "package": "arcade-lr-mupen64plus-next",
+      "pins": {
+        "lr-mupen64plus-next": {
+          "url": "https://github.com/libretro/mupen64plus-libretro-nx.git",
+          "branch": "develop",
+          "commit": "8623e490a8773fcb6c10f424cebbdb0ac44e88ea"
+        }
+      },
+      "depends": [
+        "arcade-retropie-common",
+        "arcade-retroarch",
+        "arcade-runcommand"
+      ],
+      "optional": true,
+      "version": "0+git20261124.8623e49",
+      "revision": 1,
+      "inputs": "e5b6f9a36c0e34f3"
+    }
+  ]
+}

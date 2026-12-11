@@ -1,0 +1,12 @@
+#!/bin/sh
+# The record of which configuration files arcade-retropie-config wrote goes with a purge; the files
+# themselves are the frontend user's and stay.
+set -e
+
+if [ "$1" = purge ]; then
+	rm -rf /var/lib/arcade-retropie
+fi
+
+#DEBHELPER#
+
+exit 0
