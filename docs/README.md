@@ -18,7 +18,7 @@ Then each part, which documents how it works and how to change it:
 | emulators | [Emulators](emulators.md) | EmulationStation, RetroArch, runcommand and the cores as packages built from RetroPie-Setup |
 | release | [Release](release.md) | versions, the signed flat apt repository, the pipeline and GitHub (pre)releases |
 
-`runbook-first-flash.md`, for the first cabinet, comes with the test kit.
+To flash and test a cabinet from a release, step by step: [the first-flash runbook](runbook-first-flash.md).
 
 ## Decision records
 
