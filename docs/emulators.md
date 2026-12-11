@@ -147,7 +147,8 @@ against the signed SHA-256. It holds the rule in two places:
   lists for the same package and version; two releases that list one version with different bytes
   fail it too. On a release a difference fails the job, so it is never published; on a preview it is
   a warning that the next release would fail. The job summary lists each package as "the bytes of
-  `<tag>`", "in no release" or `DIFFERS`.
+  `<tag>`", "in no release" or `DIFFERS`. It runs on every run, proof or not: it reads two small
+  files per release and takes about a second.
 
 Either fails the job, and is never treated as a miss, when GitHub cannot be reached after five
 tries (timeouts, resets, 408, 429 and 5xx are retried with backoff) or when a release does not
