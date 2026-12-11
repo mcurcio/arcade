@@ -130,7 +130,8 @@ jobs:
           dpkg-deb --info "$deb"
           test "$(dpkg-deb --field "$deb" Package)" = "$PACKAGE"
           test "$(dpkg-deb --field "$deb" Version)" = "$VERSION"
-          dpkg-deb --contents "$deb" | grep -q "usr/share/arcade-retropie/fragments/$PACKAGE/manifest.json"
+          # grep reads the whole listing: an early exit (-q) kills dpkg-deb with SIGPIPE under pipefail.
+          dpkg-deb --contents "$deb" | grep -F "usr/share/arcade-retropie/fragments/$PACKAGE/manifest.json" > /dev/null
       # Saved under this run's own key: a run cancelled mid-save then reserves only a key no other
       # run will ever ask for (docs/emulators.md#how-a-module-is-built).
       - if: steps.released.outcome == 'success'
