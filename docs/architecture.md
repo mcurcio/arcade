@@ -39,9 +39,10 @@ particular cabinet.
 
 1. First boot: cloud-init applies the user, password, network and SSH key from the boot partition.
 2. A boot unit runs `dpkg --configure -a` before anything else, so a power cut during an upgrade heals.
-3. `arcade-agent.timer` starts `arcade-agent.service` (oneshot) as soon as the network is up on first
-   boot, then nightly at a random time inside the profile's `updates.window`. On first boot tty1 shows
-   a "setting up" message while it converges.
+3. `arcade-agent-boot.timer` starts `arcade-agent.service` (oneshot) 30 s after every boot, once the
+   network is up, and `arcade-agent.timer` nightly at a random time inside the profile's
+   `updates.window`; a failed run is retried. On first boot tty1 shows a "setting up" message while
+   it converges.
 4. The agent's reconcile loop, idempotent and safe to interrupt:
    1. read `/boot/firmware/arcade.conf` (`profile=<URL>`, `http://`, `https://` or `file://`);
    2. fetch the profile and validate it against the schema of the release it names (the copy in
@@ -55,7 +56,9 @@ particular cabinet.
       per game, a game's core into runcommand's per-ROM setting, shaders, theme); EmulationStation's
       own state (favourites, last played, gamelists) is never touched;
    6. write and start the NFS mount units;
-   7. restart the frontend only if something changed; log a one-line JSON result to the journal.
+   7. restart the frontend only if something changed; log a one-line JSON result to the journal;
+   8. reboot, while still idle, when a package it installed asked for one: the first converge does,
+      because the ControlBlock's SPI setting works only after a reboot.
 
 ## Releases
 

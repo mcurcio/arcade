@@ -104,6 +104,17 @@ class Systemd:
         self._ctl("stop", unit)
 
 
+# --- Rebooting for a package (docs/agent.md#rebooting-for-a-package) ---
+
+# Scheduled through logind (systemd 254 and later) a minute ahead, so the agent logs its result and
+# exits before the reboot stops its unit.
+REBOOT = ["systemctl", "reboot", "--when=+1min"]
+
+
+def schedule_reboot(runner: Runner) -> None:
+    runner.run(REBOOT)
+
+
 # --- Idle detection (docs/agent.md#waiting-for-idle) ---
 
 # A game runs through runcommand, which starts RetroArch; either one running means "not idle".

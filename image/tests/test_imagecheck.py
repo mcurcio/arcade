@@ -81,6 +81,10 @@ def make_root(root: Path) -> None:
     wants.mkdir(parents=True)
     for unit in ("cloud-init.target", "NetworkManager.service", "ssh.service", "arcade-growfs.service"):
         (wants / unit).symlink_to(f"/usr/lib/systemd/system/{unit}")
+    timers = root / "etc/systemd/system/timers.target.wants"
+    timers.mkdir(parents=True)
+    for unit in ("arcade-agent.timer", "arcade-agent-boot.timer"):
+        (timers / unit).symlink_to(f"/usr/lib/systemd/system/{unit}")
     write(root, "etc/ssh/sshd_config", "")
     write(root, "etc/shadow", "root:*:20000:0:99999:7:::\narcade:!:20000:0:99999:7:::\nsshd:!*:20000::::::\n")
     write(
@@ -300,6 +304,10 @@ class ImageCheckTest(unittest.TestCase):
         (self.root / "etc/systemd/system/multi-user.target.wants/arcade-growfs.service").unlink()
         self.assertProblem("host keys")
         self.assertProblem("arcade-growfs.service is not enabled")
+
+    def test_agent_boot_timer_enabled(self) -> None:
+        (self.root / "etc/systemd/system/timers.target.wants/arcade-agent-boot.timer").unlink()
+        self.assertProblem("arcade-agent-boot.timer is not enabled")
 
     def test_keyring_and_sources(self) -> None:
         write(self.root, ic.KEYRING_PATH, KEY + b"x")

@@ -62,6 +62,16 @@ class Paths:
     def state_file(self) -> Path:
         return self.state_dir / "state.json"
 
+    # A reboot a package asked for (docs/agent.md#rebooting-for-a-package). Both on /run, which a
+    # reboot empties.
+    @property
+    def reboot_required(self) -> Path:
+        return self._p("run/reboot-required")
+
+    @property
+    def reboot_pending(self) -> Path:
+        return self._p("run/arcade-agent/reboot-pending")
+
     # apt.
     @property
     def apt_source(self) -> Path:

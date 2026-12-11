@@ -23,11 +23,36 @@ class Units(unittest.TestCase):
         self.assertIn("network-online.target", svc["Unit"]["Wants"])
         self.assertNotIn("Install", svc)  # started by the timer only
 
-    def test_timer_runs_after_boot_and_nightly(self):
-        tmr = unit("arcade-agent.timer")
-        self.assertIn("OnBootSec", tmr["Timer"])
-        self.assertIn("OnCalendar", tmr["Timer"])
+    def test_failed_converge_is_retried(self):
+        svc = unit("arcade-agent.service")
+        self.assertEqual(svc["Service"]["Restart"], "on-failure")
+        self.assertIn("RestartSec", svc["Service"])
+        # Bounded, so a profile that can never converge does not retry forever.
+        self.assertIn("StartLimitIntervalSec", svc["Unit"])
+        self.assertIn("StartLimitBurst", svc["Unit"])
+
+    def test_boot_timer_runs_soon_after_every_boot(self):
+        tmr = unit("arcade-agent-boot.timer")
+        self.assertEqual(tmr["Timer"]["OnBootSec"], "30s")
+        self.assertEqual(tmr["Timer"]["Unit"], "arcade-agent.service")
         self.assertEqual(tmr["Install"]["WantedBy"], "timers.target")
+        # systemd adds a timer's random delay to every trigger in it, OnBootSec included.
+        self.assertNotIn("RandomizedDelaySec", tmr["Timer"])
+        self.assertNotIn("OnCalendar", tmr["Timer"])
+
+    def test_nightly_timer_has_no_boot_trigger(self):
+        tmr = unit("arcade-agent.timer")
+        self.assertIn("OnCalendar", tmr["Timer"])
+        self.assertIn("RandomizedDelaySec", tmr["Timer"])
+        for key in ("OnBootSec", "OnStartupSec", "OnActiveSec"):
+            self.assertNotIn(key, tmr["Timer"])
+        self.assertEqual(tmr["Install"]["WantedBy"], "timers.target")
+
+    def test_window_dropin_targets_the_nightly_timer(self):
+        from arcade_agent.paths import Paths
+        from arcade_agent.reconcile import TIMER_UNIT
+        self.assertEqual(TIMER_UNIT, "arcade-agent.timer")
+        self.assertEqual(Paths().timer_dropin.parent.name, TIMER_UNIT + ".d")
 
     def test_dpkg_repair_runs_before_the_agent(self):
         rep = unit("arcade-dpkg-repair.service")

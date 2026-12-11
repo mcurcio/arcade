@@ -17,7 +17,8 @@ from typing import Any, Callable
 from arcade_agent import apt, fetch, files, mounts, profile, render, timer
 from arcade_agent.paths import FRONTEND_HOME, RETROPIE_CONFIGS, Paths
 from arcade_agent.system import (
-    Clock, CommandError, InhibitorLock, Runner, Systemd, busy_reason, running_processes, wait_until_idle,
+    Clock, CommandError, InhibitorLock, Runner, Systemd, busy_reason, running_processes, schedule_reboot,
+    wait_until_idle,
 )
 
 # The frontend's unit, shipped by the platform (docs/agent.md#restarting-the-frontend).
@@ -147,8 +148,13 @@ def converge(ctx: Context, prof: dict[str, Any], result: dict[str, Any], fronten
     package_plan = apt.plan_packages(tag, pkgs.repo_index(tag), pkgs.installed(), prof["systems"])
     if not package_plan.empty:
         frontend.stop()
+        asked_before = paths.reboot_required.exists()
         pkgs.execute(package_plan)
         changed.extend(package_plan.describe())
+        if not asked_before and paths.reboot_required.exists():
+            # Remembered on /run, so a converge that fails after this install still reboots once a
+            # later run in the same boot succeeds (docs/agent.md#rebooting-for-a-package).
+            files.write_atomic(paths.reboot_pending, "")
 
     # Settings, mount units and the timer window (docs/agent.md#what-the-agent-renders).
     state = profile.load_state(paths)
@@ -232,8 +238,28 @@ def run(ctx: Context) -> tuple[int, dict[str, Any]]:
 
     if result.get("profile") == "fetched":
         profile.save_last_good(ctx.paths, prof)
+    reboot(ctx, result)
     status = "applied" if result["changed"] else "unchanged"
     return finish(status, 1 if result["errors"] else 0)
+
+
+def reboot(ctx: Context, result: dict[str, Any]) -> None:
+    """After a converge that succeeded, reboot if a package this agent installed asked for it (the
+    ControlBlock's SPI setting works only after one), and only while still idle; a busy cabinet
+    reboots after a later converge (docs/agent.md#rebooting-for-a-package)."""
+    if not ctx.paths.reboot_pending.exists():
+        return
+    reason = busy_reason(ctx.list_processes())
+    if reason is not None:
+        result["reboot"] = f"deferred: {reason}"
+        return
+    try:
+        schedule_reboot(ctx.runner)
+    except CommandError as error:
+        result["reboot"] = "failed"
+        result["errors"].append(str(error))
+        return
+    result["reboot"] = "scheduled"
 
 
 def dry_render(prof: dict[str, Any], paths: Paths) -> tuple[files.FilePlan, render.Rendered]:

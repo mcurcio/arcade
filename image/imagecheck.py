@@ -305,7 +305,9 @@ def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
     enabled = {p.name for p in wants}
     if not any(name.startswith("cloud-init") or name.startswith("cloud-config") for name in enabled):
         problems.append("no cloud-init unit is enabled")
-    for unit in ("NetworkManager.service", "arcade-growfs.service"):
+    # The agent's timers: dh_installsystemd enables them when arcade-agent is installed in the chroot,
+    # and without the boot timer a fresh card never converges (docs/agent.md#the-timer).
+    for unit in ("NetworkManager.service", "arcade-growfs.service", "arcade-agent.timer", "arcade-agent-boot.timer"):
         if unit not in enabled:
             problems.append(f"{unit} is not enabled")
     if not enabled & {"ssh.service", "sshd.service"}:

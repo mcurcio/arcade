@@ -251,7 +251,9 @@ filesystems are mounted, and the board could cut power then.
 The base image's `config.txt` ends with `include arcade.txt`, and the image ships an empty
 `/boot/firmware/arcade.txt` ([the boot partition](image.md#the-boot-partition)). The postinst writes the package's
 copy over it when they differ (a temporary file, then a rename), creates `/run/reboot-required`
-and adds the package to `/run/reboot-required.pkgs`; removal empties it again. It is a maintainer
+and adds the package to `/run/reboot-required.pkgs`; removal empties it again. The agent reboots
+the cabinet when its install created that file ([rebooting for a package](agent.md#rebooting-for-a-package)),
+so on the first converge the panel works after one automatic reboot. It is a maintainer
 script and not a file dpkg owns because the image's empty file would otherwise be a locally changed
 conffile, which the agent's `--force-confold` keeps, and because the boot partition is FAT. It sets
 `dtparam=spi=on` and `usb_max_current_enable=1`.

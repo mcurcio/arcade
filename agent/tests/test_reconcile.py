@@ -25,6 +25,7 @@ class FakeCabinet(CabinetTest):
         self.processes: list[tuple[str, str]] = []
         self.frontend_present = True
         self.fail_install = False
+        self.install_asks_reboot = False
         self.runner = FakeRunner()
         r = self.runner
         r.on(["dpkg-query"], lambda argv, cwd: Result(0, "".join(f"{n}\t{v}\tii \n" for n, v in self.installed.items())))
@@ -50,6 +51,8 @@ class FakeCabinet(CabinetTest):
             for dep in ("arcade-agent", "arcade-defaults", "arcade-retroarch"):
                 self.installed[dep] = self.installed["arcade"]
             self.install_defaults()  # what installing arcade-defaults puts on disk
+        if self.install_asks_reboot:  # what arcade-controlblock's postinst does when arcade.txt changes
+            self.write("run/reboot-required", "")
         return Result(0)
 
     def _remove(self, argv, cwd):
@@ -269,6 +272,54 @@ class Safety(FakeCabinet):
         code, result = self.run_agent()
         self.assertEqual(code, 0)
         self.assertEqual(result["frontend"], "absent")
+
+
+class Reboot(FakeCabinet):
+    def shutdowns(self):
+        return [c for c in self.runner.calls if c[:2] == ["systemctl", "reboot"]]
+
+    def test_no_reboot_when_nothing_asks(self):
+        _, result = self.run_agent()
+        self.assertNotIn("reboot", result)
+        self.assertEqual(self.shutdowns(), [])
+
+    def test_reboots_when_its_install_asked_for_one(self):
+        self.install_asks_reboot = True
+        code, result = self.run_agent()
+        self.assertEqual((code, result["result"], result["reboot"]), (0, "applied", "scheduled"), result)
+        self.assertEqual(len(self.shutdowns()), 1)
+        self.assertEqual(self.shutdowns()[0], ["systemctl", "reboot", "--when=+1min"])
+        # After the lock is released: a blocking shutdown inhibitor would hold up the reboot.
+        log = self.runner.log
+        self.assertLess(log.index("stop systemd-inhibit"), next(i for i, l in enumerate(log) if l.startswith("systemctl reboot")))
+
+    def test_an_admins_pending_reboot_is_left_to_the_admin(self):
+        self.write("run/reboot-required", "")
+        _, result = self.run_agent()
+        self.assertNotIn("reboot", result)
+        self.assertEqual(self.shutdowns(), [])
+
+    def test_failed_converge_reboots_after_the_next_success(self):
+        self.install_asks_reboot = True
+        self.runner.on(["systemctl", "daemon-reload"], Result(1, "", "Failed to reload"))
+        code, result = self.run_agent()
+        self.assertEqual((code, result["result"]), (1, "failed"))
+        self.assertEqual(self.shutdowns(), [])
+        self.runner.rules.pop(0)
+        code, result = self.run_agent()  # /run/reboot-required now existed before this run
+        self.assertEqual(result.get("reboot"), "scheduled", result)
+
+    def test_busy_cabinet_reboots_later(self):
+        self.install_asks_reboot = True
+        # Idle for the wait and the check under the lock, then a game starts before the reboot.
+        listed = iter([[], [], [("retroarch", "retroarch -L core.so game")]])
+        ctx = self.context()
+        ctx.list_processes = lambda: next(listed, [("retroarch", "retroarch")])
+        self.runner.calls.clear()
+        self.runner.log.clear()
+        _, result = reconcile.run(ctx)
+        self.assertEqual(result["reboot"], "deferred: retroarch is running")
+        self.assertEqual(self.shutdowns(), [])
 
 
 if __name__ == "__main__":

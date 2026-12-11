@@ -4,5 +4,6 @@ bin/arcade-agent usr/bin/
 systemd/setup-message.sh usr/lib/arcade-agent/
 systemd/arcade-agent.service usr/lib/systemd/system/
 systemd/arcade-agent.timer usr/lib/systemd/system/
+systemd/arcade-agent-boot.timer usr/lib/systemd/system/
 systemd/arcade-dpkg-repair.service usr/lib/systemd/system/
 systemd/arcade-setup-message.service usr/lib/systemd/system/

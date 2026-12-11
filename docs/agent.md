@@ -57,7 +57,8 @@ The result is one line of JSON on standard output, which the journal keeps
 `result` is `applied`, `unchanged`, `busy`, `failed` or `no-profile`. The exit status is 0 for
 `applied`, `unchanged` and `busy` with no errors, else 1 (so an invalid profile shows as a failed
 unit even though the last good one was converged). `profile` says which profile was converged:
-`fetched` or `last-good`.
+`fetched` or `last-good`. `reboot` appears only when a package asked for one
+([rebooting for a package](#rebooting-for-a-package)).
 
 ### Which schema checks a profile
 
@@ -261,11 +262,33 @@ like `/home/arcade`; without a share they are the local folders.
 
 ## The timer
 
-`arcade-agent.timer` runs the agent 30 s after every boot (a fresh card sets itself up; later boots
-heal) and nightly. The agent writes the profile's `updates.window` (or the release's default, or
-`03:00-05:00`) as `/etc/systemd/system/arcade-agent.timer.d/window.conf`: `OnCalendar=` at the
-window's start, `RandomizedDelaySec=` its length less a minute, `FixedRandomDelay=true` (one random
-point per cabinet). A window that ends before it starts wraps past midnight.
+Two timers start `arcade-agent.service`:
+
+- `arcade-agent-boot.timer` runs it 30 s after every boot (a fresh card sets itself up; later boots
+  heal), with no random delay. It is a timer of its own because systemd adds a timer's
+  `RandomizedDelaySec=` to every trigger in that timer, `OnBootSec=` included: in one timer with the
+  nightly window, a fresh card would wait up to the window's length on the "setting up" screen.
+- `arcade-agent.timer` runs it nightly. The agent writes the profile's `updates.window` (or the
+  release's default, or `03:00-05:00`) as `/etc/systemd/system/arcade-agent.timer.d/window.conf`:
+  `OnCalendar=` at the window's start, `RandomizedDelaySec=` its length less a minute,
+  `FixedRandomDelay=true` (one random point per cabinet). A window that ends before it starts wraps
+  past midnight.
+
+A run that fails is retried by the service itself ([the units](#the-units)).
+
+## Rebooting for a package
+
+Some packages take effect only after a reboot and say so the Debian way, by creating
+`/run/reboot-required`: `arcade-controlblock` does when it writes the ControlBlock's SPI setting
+into `arcade.txt` ([docs/platform.md](platform.md#arcadetxt)), so on the first converge the panel
+works only after one. When that file appears during the agent's own install, the agent remembers it
+(`/run/arcade-agent/reboot-pending`) and, once a converge succeeds, releases the inhibitor lock,
+checks once more that no game is running and schedules a reboot a minute later
+(`systemctl reboot --when=+1min`), so the result line is logged first. The result then carries
+`"reboot":"scheduled"`; if a game started meanwhile, `"reboot":"deferred: <why>"` and a later
+converge in the same boot reboots. A `/run/reboot-required` that existed before the agent's install
+(an administrator's upgrade) is left to the administrator. `/run` is emptied by the reboot, so the
+reboot happens once.
 
 ## Restarting the frontend
 
@@ -299,8 +322,9 @@ new file takes its directory's owner; a changed file keeps its owner and mode.
 
 | Unit | What |
 |---|---|
-| `arcade-agent.service` | `Type=oneshot`, `arcade-agent run`, after `network-online.target` and `arcade-dpkg-repair.service`. No `[Install]`: the timer starts it. |
-| `arcade-agent.timer` | [The timer](#the-timer). Enabled. |
+| `arcade-agent.service` | `Type=oneshot`, `arcade-agent run`, after `network-online.target` and `arcade-dpkg-repair.service`. No `[Install]`: the timers start it. A run that exits non-zero (`failed`, `no-profile`, or an invalid profile) is retried (`Restart=on-failure`) after 2 min, then with a delay growing to 30 min; the start limit (12 starts in 6 h) ends the retries after about four hours of failures, and a timer run after that window, or a reboot, starts afresh. `systemctl reset-failed arcade-agent` clears the limit by hand. |
+| `arcade-agent-boot.timer` | 30 s after every boot ([the timer](#the-timer)). Enabled. |
+| `arcade-agent.timer` | Nightly in the window ([the timer](#the-timer)). Enabled. |
 | `arcade-dpkg-repair.service` | `dpkg --configure -a` early in every boot, before the agent and the frontend, so a power cut during an upgrade heals. Enabled. |
 | `arcade-setup-message.service` | [The first-boot message](#the-first-boot-message). Enabled. |
 
@@ -326,7 +350,7 @@ default `$ARCADE_VERSION`, else `0.0.0~dev`. `OUTDIR` defaults to `agent/dist/` 
 script runs the unit tests, then builds on a copy of `agent/` with a generated `debian/changelog`, so
 the tree never holds a version.
 
-The maintainer scripts enable the timer, the repair unit and the message unit (this also works in
+The maintainer scripts enable both timers, the repair unit and the message unit (this also works in
 the image build's chroot) but never start, stop or restart a unit (`dh_installsystemd --no-start
 --no-stop-on-upgrade --no-restart-after-upgrade`): the agent itself runs apt, and a postinst
 restarting `arcade-agent.service` would wait on the very converge that is installing it.
