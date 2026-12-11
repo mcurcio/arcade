@@ -30,7 +30,7 @@ jobs it needs are done, so the run's length is its longest chain, not the sum of
 | `version` | | ubuntu-24.04 | [Computes the version](#versions); decides whether this run publishes |
 | `checks` | | `checks.yml` | Lint (the schema, docs links, actionlint, shellcheck) and every part's unit tests, once per push |
 | `agent`, `platform` | `version` | their workflows | Build their packages at the release's Debian version (`debs-agent`, `debs-platform`); `platform` first checks [the kernel pin](platform.md#the-kernel-pin) |
-| `emulators` | | its workflow | Builds or restores the emulator packages (`debs-emulators`), at their own versions |
+| `emulators` | | its workflow | Builds or restores the emulator packages, one artifact per module (`debs-emulators-<module>`), at their own versions, then their install test |
 | `key` | `version` | ubuntu-24.04 | Makes this run's [signing key](#signing); uploads its public half as `apt-pubkey` (and on a pull request the encrypted `apt-key-handoff`) |
 | `repo` | `version`, `key`, `agent`, `platform`, `emulators` | ubuntu-24.04-arm | Downloads every `debs-*` artifact, [assembles](#the-apt-repository), [signs](#signing), verifies it, has apt read it over HTTP and [installs it as a cabinet does](#the-install-check); uploads `apt-repo` |
 | `image` | `version`, `agent`, `key` | its workflow | Beside `repo`: builds the base image with this run's `debs-agent` and `apt-pubkey`; uploads `image` |

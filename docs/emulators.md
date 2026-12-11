@@ -95,7 +95,9 @@ holds, which the [install test](#the-install-test) checks only in part.
 
 1. `pins.py check`, and the build matrix from `modules.json`.
 2. Restore `out/` from the cache under the module's key (`emulators-v1-<module>-<RetroPie-Setup
-   commit>-<version>-<inputs>`); on a hit, skip to 5.
+   commit>-<version>-<inputs>`, from `pins.py matrix`), exactly or as a prefix: any entry under it
+   holds a build of the same inputs at the same version, so any match is a hit (the job tests
+   `cache-matched-key`); on a hit, skip to 5.
 3. In a `debian:trixie` container, [`container.sh`](#the-build-container), then
    `build-module.sh <module> out`:
    - fetch RetroPie-Setup at its pin and write the module pins into its scriptmodules;
@@ -109,11 +111,18 @@ holds, which the [install test](#the-install-test) checks only in part.
      [`emulators/debian/`](../emulators/debian) beside the stage, fills it in and runs
      `dpkg-buildpackage -b`; debhelper strips the binaries (no `-dbgsym` packages) and
      `dh_shlibdeps` computes the library dependencies against Raspberry Pi OS's packages.
-4. Check the `.deb`'s name and version, and save `out/` to the cache.
-5. Upload `debs-emulators-<module>`.
+4. Check the `.deb`'s name and version, and save `out/` to the cache under the module's key with
+   the run's id and attempt appended (`<key>-<run id>-<attempt>`). A run cancelled while saving
+   then reserves only its own key, which no later run asks for, and the next run builds and saves
+   the module again instead of failing to save under a key held by a dead run.
+5. Upload `debs-emulators-<module>` (seven days); the job summary says whether it came from the
+   cache or was built.
 
-Then the [install test](#the-install-test), and one artifact `debs-emulators` holding every
-`.deb` (the per-module artifacts are merged and deleted).
+Then the [install test](#the-install-test). The per-module artifacts are what the pipeline's
+repository job reads ([release](release.md#the-pipeline)); there is no merged artifact.
+
+Pull requests read the cache entries `main` saved; `main` never reads a pull request's, so a module a
+pull request built is built once more on `main` after the merge.
 
 Locally, without an arm64 machine: `emulators/build/build-module.sh --dry-run <module> out` prints
 the actions; inside a `debian:trixie` container (`container.sh`, then `build-module.sh`) the whole

@@ -1,7 +1,8 @@
 # The emulator packages (docs/emulators.md): one job per RetroPie-Setup module, built on an arm64
 # runner inside a Raspberry Pi OS (trixie) container, restored from the cache when nothing it is
-# built from changed; an install test of all of them together; one artifact, debs-emulators, holding
-# only .deb files (docs/architecture.md#releases). pipeline.yml calls it; it can also run by hand.
+# built from changed, and uploaded as its own artifact debs-emulators-<module> holding only .deb
+# files; then an install test of all of them together (docs/emulators.md#how-a-module-is-built).
+# pipeline.yml calls it, and its repository job reads every debs-* artifact; it can also run by hand.
 name: emulators
 
 on:
@@ -30,8 +31,8 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
-    # An optional module (n64) may fail without failing the run; the install test and the merged
-    # artifact then go without it (docs/emulators.md#modules-known-to-fail).
+    # An optional module (n64) may fail without failing the run; the install test and the
+    # repository then go without it (docs/emulators.md#modules-known-to-fail).
     continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
@@ -39,13 +40,18 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # The exact key finds entries saved before saves carried a run suffix; the prefix finds any
+      # run's. Every entry under one key holds a build of the same inputs and version, so any match
+      # is a hit, and cache-matched-key (not cache-hit, false for a prefix match) is the test
+      # (docs/emulators.md#how-a-module-is-built).
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
           key: ${{ matrix.cache_key }}
+          restore-keys: ${{ matrix.cache_key }}-
       - name: build in a Raspberry Pi OS container
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-matched-key == ''
         env:
           MODULE: ${{ matrix.module }}
         run: |
@@ -68,11 +74,20 @@ jobs:
           test "$(dpkg-deb --field "$deb" Package)" = "$PACKAGE"
           test "$(dpkg-deb --field "$deb" Version)" = "$VERSION"
           dpkg-deb --contents "$deb" | grep -q "usr/share/arcade-retropie/fragments/$PACKAGE/manifest.json"
-      - if: steps.cache.outputs.cache-hit != 'true'
+      # Saved under this run's own key: a run cancelled mid-save then reserves only a key no other
+      # run will ever ask for, never the module's key itself.
+      - if: steps.cache.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
-          key: ${{ matrix.cache_key }}
+          key: ${{ matrix.cache_key }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: summary
+        env:
+          MODULE: ${{ matrix.module }}
+          MATCHED: ${{ steps.cache.outputs.cache-matched-key }}
+        run: |
+          if [ -n "$MATCHED" ]; then from="cache ($MATCHED)"; else from=built; fi
+          echo "$MODULE: $from" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: debs-emulators-${{ matrix.module }}
@@ -95,15 +110,3 @@ jobs:
       - run: |
           docker run --rm -v "$PWD:/src" -w /src debian:trixie \
             bash -c 'emulators/build/container.sh && emulators/build/install-test.sh debs'
-
-  merge:
-    name: debs-emulators
-    needs: install-test
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: debs-emulators
-          pattern: debs-emulators-*
-          delete-merged: true
-          retention-days: 7
