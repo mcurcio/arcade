@@ -1,0 +1,7 @@
+{
+  "release": "v0.1.0",
+  "systems": ["arcade", "nes", "snes", "megadrive", "gb", "gba", "psx", "pcengine", "atari2600"],
+  "mounts": {
+    "roms": { "source": "nas.example:/srv/roms", "options": "ro,vers=4.2" }
+  }
+}
