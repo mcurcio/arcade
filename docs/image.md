@@ -153,7 +153,7 @@ Locally, without arm64, the checks are:
 
 ```bash
 python3 -m unittest discover -s image/tests       # imagecheck.py, the boot templates, the boot test's logic
-shellcheck image/*.sh image/files/*.sh
+shellcheck image/*.sh image/files/*.sh image/tests/boot/init
 ```
 
 ## CI
