@@ -237,6 +237,26 @@ Debian version has `~` and `+`. Because apt fetches exactly the `Filename` that 
 The `publish` job fails if GitHub names an uploaded asset differently, and if two artifacts hold the
 same file name.
 
+## Release assets
+
+Besides the apt repository, the keyring and the image, every release has two more assets, for
+anyone who pins a release by its files rather than through apt:
+
+- `profile.schema.json`: [the profile contract](profile.md), `schema/profile.schema.json` at the
+  release's commit. It is the file the release's `arcade-defaults` ships (`platform.yml` compares
+  them) and the agent bundles (`gather` refuses to run if the two differ).
+- `SHA256SUMS`: the SHA-256 of every other asset, in `sha256sum`'s format (`<hex>  <name>`, sorted by
+  name), so `sha256sum --check --ignore-missing SHA256SUMS` checks whichever assets were downloaded.
+  It is not signed; the apt repository's own files are covered by the signed `InRelease` as well.
+
+`release/release-assets.py gather --out release/assets --version X.Y.Z <artifact dir>...` makes the
+directory `publish` uploads: it copies every file of the `apt-repo`, `apt-pubkey` and `image`
+artifacts into it, failing on a name found twice, a name GitHub would change, or a missing image or
+`InRelease`, then adds `profile.schema.json` and writes `SHA256SUMS`.
+`release-assets.py verify --base <URL> --release-json <file>` is the `verify` job's check: the
+published `SHA256SUMS` lists exactly the release's other assets, every asset downloaded from the URL
+has its listed SHA-256, and the published schema is the checkout's.
+
 ## Signing
 
 `sign-repo.sh <repo> <pubkey-dir>` signs `Release` twice, as `InRelease` (clear-signed) and
@@ -328,7 +348,8 @@ checks, fetching every file from the URL exactly as apt builds it: `InRelease`'s
 `Packages` and `Packages.gz` against the signed `Release`, and for every `Packages` entry that its
 `Filename` is a bare asset name and the file at that URL has the listed size and SHA-256. The `repo`
 job runs it on the assembled directory and the `verify` job on
-`https://github.com/mcurcio/arcade/releases/download/<tag>/` after publishing; the scheduled
+`https://github.com/mcurcio/arcade/releases/download/<tag>/` after publishing, followed there by
+[every asset against `SHA256SUMS`](#release-assets); the scheduled
 `latest` job runs it, `apt-check.sh` and [the install check](#the-install-check) on the latest
 published release, with the committed stable key, so drift in Debian's or Raspberry Pi's archive
 that breaks what cabinets install shows within three or four days rather than at the next release.
@@ -369,7 +390,9 @@ python3 -I -m unittest discover -s release/tests -v   # needs dpkg-deb, apt-ftpa
 shellcheck release/*.sh
 ```
 
-The tests build dummy `.deb` files with `~` and `+` in their versions, assemble, sign (with an
+`test_release_assets.py` gathers dummy artifacts (the flat directory, the schema, `SHA256SUMS`
+that `sha256sum --check` accepts, and each refusal) and verifies a fake release URL (a changed, an
+unlisted and a missing asset, and another schema, each failing). The tests build dummy `.deb` files with `~` and `+` in their versions, assemble, sign (with an
 ephemeral key, with a given key, and refusing a release's wrong or empty key) and verify them, and check that a tampered package, a tampered
 index, a missing package and the wrong key each fail. They also hold the build id to its inputs
 (a shipped file it ignores fails), run `ci-plan.py`'s plan against a fake cache API (an unchanged

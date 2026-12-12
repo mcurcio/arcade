@@ -17,6 +17,12 @@ The agent validates a profile against the schema of the release the profile name
 release's `arcade-defaults` at `/usr/share/arcade/profile.schema.json`. Before any release is installed
 (first boot) it uses the copy bundled in the `arcade-agent` package.
 
+Anything else that checks profiles (a profile kept in another repository, say) can take the same
+schema from the release itself: every release publishes it as the asset `profile.schema.json`, with
+its SHA-256 in the release's `SHA256SUMS` asset ([release assets](release.md#release-assets)). Pin
+it by downloading both from `https://github.com/mcurcio/arcade/releases/download/<tag>/` and
+checking with `sha256sum --check --ignore-missing SHA256SUMS`.
+
 ## Fields
 
 | Field | Required | Meaning |

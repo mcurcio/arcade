@@ -280,21 +280,13 @@ jobs:
         with:
           name: image
           path: ${{ runner.temp }}/artifacts/image
+      # One flat directory, as the release's download URL is, with the profile schema and SHA256SUMS
+      # over every asset (docs/release.md#release-assets).
       - name: Gather the assets
         run: |
-          # One flat directory, as the release's download URL is (docs/release.md#asset-names).
-          mkdir release/assets
-          for artifact in apt-repo apt-pubkey image; do
-            test -d "$RUNNER_TEMP/artifacts/$artifact" || { echo "artifact $artifact is missing" >&2; exit 1; }
-            for file in "$RUNNER_TEMP/artifacts/$artifact"/*; do
-              name=${file##*/}
-              if [ -e "release/assets/$name" ]; then echo "two artifacts hold $name" >&2; exit 1; fi
-              cp "$file" "release/assets/$name"
-            done
-          done
+          python3 -I release/release-assets.py gather --out release/assets --version "$PLAIN" \
+            "$RUNNER_TEMP/artifacts/apt-repo" "$RUNNER_TEMP/artifacts/apt-pubkey" "$RUNNER_TEMP/artifacts/image"
           ls -l release/assets
-          test -f "release/assets/arcade-base-$PLAIN.img.xz"
-          test -f release/assets/InRelease
 
       - name: Publish the release (semantic-release)
         uses: ./.github/actions/semantic-release
@@ -354,6 +346,14 @@ jobs:
           test "$published" = "$stable"
       - name: Signatures and hashes at the release URL
         run: release/verify-repo.sh "$BASE" "$RUNNER_TEMP/apt-pubkey/arcade-archive-keyring.gpg"
+      # Every asset against the published SHA256SUMS, which must list exactly the release's assets.
+      - name: Every asset against SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+          python3 -I release/release-assets.py verify --base "$BASE" --release-json "$RUNNER_TEMP/release.json"
       - name: apt in Debian trixie reads the release
         run: |
           docker run --rm -v "$RUNNER_TEMP/apt-pubkey:/key:ro" -v "$PWD/release:/release:ro" \
