@@ -53,7 +53,13 @@ Raspberry Pi's own `rpi-cloud-init-mods` package from `archive.raspberrypi.com`,
 `seedfrom: file:///boot/firmware`, whose `/usr/lib/netplan/00-network-manager-all.yaml` makes
 NetworkManager render netplan, and which orders cloud-init after `/boot/firmware` is mounted.
 Raspberry Pi's `cloud-init` package names the distro `raspberry-pi-os`, with default user `pi`
-(locked) and no fallback network configuration.
+(locked) and no fallback network configuration. The image overrides the distro class with
+`/etc/cloud/cloud.cfg.d/90_arcade.cfg` (from `image/files/90_arcade.cfg`): `system_info: distro:
+debian`. Raspberry Pi's class does not create the first user it is given: it renames the image's
+uid-1000 account to it with `userconf-pi`'s `userconf`, which would rename the frontend's `arcade`
+to the admin, and which the image does not install, so no admin (nor `pi`) was ever made. Debian's
+class creates users with `useradd`; Raspberry Pi's datasource, default user and network renderers
+stay. [The boot test](#the-boot-test) found this and proves the fix on every image.
 
 On first boot (steps 1 to 3 do not wait for each other):
 
@@ -105,7 +111,7 @@ arcade's:
 |---|---|
 | `rpi5`, `image-rpios` (rpi-image-gen) | The Raspberry Pi 5 kernel and firmware; an MBR disk with a 512 MB FAT boot partition and an ext4 root, root and boot named by PARTUUID as on Raspberry Pi OS |
 | `arcade-os` | rpi-image-gen's `trixie-minbase` (Debian trixie arm64 with armhf multiarch, Raspberry Pi's archive, raspi-config, SSH server, timesyncd, Wi-Fi regulatory database) with NetworkManager and wpasupplicant instead of systemd-networkd and iwd, plus `cloud-init`, `rpi-cloud-init-mods`, `cloud-guest-utils` (growpart), `nfs-common`, `sudo` and `python3` |
-| `arcade-base` | `arcade-agent` from the `debs-agent` artifact (with its dependencies from Debian), `/usr/share/keyrings/arcade-archive-keyring.gpg`, the key it is given ([CI](#ci)), the boot partition files above, `arcade-growfs`, the frontend user's sudo grant taken back |
+| `arcade-base` | `arcade-agent` from the `debs-agent` artifact (with its dependencies from Debian), `/usr/share/keyrings/arcade-archive-keyring.gpg`, the key it is given ([CI](#ci)), the boot partition files above, cloud-init's Debian distro class ([first boot](#first-boot)), `arcade-growfs`, the frontend user's sudo grant taken back |
 
 Settings that are rpi-image-gen's defaults: hostname `arcade` (set here), locale `en_GB.UTF-8`,
 keyboard `gb`, time zone `Europe/London`, Wi-Fi country `00` (world). `user-data` changes the time

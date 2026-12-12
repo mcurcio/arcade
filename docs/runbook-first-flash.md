@@ -313,8 +313,10 @@ from the profile, and play the systems from NFS.
 Nothing below has run on hardware; each is a reason a check above may fail
 ([decision 0001](decisions/0001-arcade-architecture.md#premises-still-to-prove-on-hardware)):
 
-- **The image has never booted.** cloud-init NoCloud on the boot partition, `arcade-growfs`, and
-  Wi-Fi are proven only as files and schema checks ([what the smoke check proves](image.md#what-the-smoke-check-proves)).
+- **The image has never booted on a Raspberry Pi.** CI boots its root file system in a virtual
+  machine under a Debian kernel ([the boot test](image.md#the-boot-test)): cloud-init's seed,
+  the SSH login, `arcade-growfs` and the agent's start are proven there, but not the Pi's firmware,
+  kernel, `config.txt` or Wi-Fi.
 - **The ControlBlock driver on the Pi 5** with the pinned kernel (`1:6.18.65-1+rpt1`,
   [the kernel pin](platform.md#the-kernel-pin)): reports say kernel 6.6 broke it; this build has not
   been tried with the board. Same for the gamepads' names and numbering, and the power switch on
@@ -345,7 +347,11 @@ RetroPie configuration, the frontend, ControlBlock, dpkg-repair units and both a
 enabled, `es_systems.cfg` listing the nine required systems, the RetroArch include first, the units
 passing `systemd-analyze verify`, and the installed agent validating and rendering the example
 profile ([the install check](release.md#the-install-check)); the image's partitions, boot files,
-users and keyring ([the smoke check](image.md#what-the-smoke-check-proves)); and the published
+users and keyring ([the smoke check](image.md#what-the-smoke-check-proves)); the image's first
+boot in a virtual machine: this runbook's `user-data` (login with the key, the password hash,
+sudo), a fixed address from `network-config`, cloud-init done without errors, no failed unit but
+the Pi-only `rpi-eeprom-update`, the root grown, and the agent fetching and validating a profile
+over HTTP ([the boot test](image.md#the-boot-test)); and the published
 repository read back from its release URL as apt reads it ([verifying a release](release.md#verifying-a-release)).
 
 ## What to report back

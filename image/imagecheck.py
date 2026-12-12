@@ -38,6 +38,7 @@ FRONTEND_USER = "arcade"
 FRONTEND_HOME = "/home/arcade"
 HOSTNAME = "arcade"
 KEYRING_PATH = "usr/share/keyrings/arcade-archive-keyring.gpg"
+ARCADE_CLOUD_CFG = "etc/cloud/cloud.cfg.d/90_arcade.cfg"
 # The packages L0 is made of (docs/architecture.md#the-layers); the agent is checked by version too.
 REQUIRED_PACKAGES = (
     "cloud-init",
@@ -367,6 +368,10 @@ def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
         problems.append("cloud-init's datasource_list is not [ NoCloud, None ]")
     if "seedfrom:file:///boot/firmware" not in compact:
         problems.append("cloud-init's NoCloud seed is not file:///boot/firmware")
+    # Debian's distro class: Raspberry Pi's would rename the frontend user to user-data's admin
+    # (docs/image.md#first-boot).
+    if not re.search(r"^system_info:\s*\n\s+distro:\s*debian\s*$", text(ARCADE_CLOUD_CFG), re.MULTILINE):
+        problems.append(f"/{ARCADE_CLOUD_CFG} does not set cloud-init's distro to debian")
     if (root / "etc/cloud/cloud-init.disabled").exists():
         problems.append("cloud-init is disabled (/etc/cloud/cloud-init.disabled)")
     wants = list((root / "etc/systemd/system").glob("*.wants/*"))
