@@ -11,11 +11,11 @@ key; everything else arrives through apt when the agent converges. It is built w
 
 1. Download `arcade-base-<version>.img.xz` and its `.sha256` from a release (or a pull request's
    prerelease), and check it: `sha256sum -c arcade-base-<version>.img.xz.sha256`.
-2. Write it to the SD card with Raspberry Pi Imager ("Use custom") or
-   `xzcat arcade-base-<version>.img.xz | sudo dd of=/dev/<card> bs=4M conv=fsync`.
+2. Write it to the SD card with Raspberry Pi Imager ("Use custom"; answer **No** to OS
+   customisation) or `xzcat arcade-base-<version>.img.xz | sudo dd of=/dev/<card> bs=4M conv=fsync`.
 3. Before the first boot, set the boot partition up (it is FAT, readable on any computer):
-   - `user-data`: the admin account (name, password hash, SSH key), hostname, time zone. Raspberry Pi
-     Imager's OS customisation writes it; by hand, uncomment the example it carries.
+   - `user-data`: the admin account (name, password hash, SSH key), hostname, time zone: uncomment
+     the example it carries ([the runbook](runbook-first-flash.md#user-data-the-admin-login)).
    - `network-config`: only for Wi-Fi or a fixed address; wired Ethernet with DHCP needs nothing.
    - `profile.json`: the cabinet's profile ([the profile](profile.md)), for the default
      `arcade.conf`; `profile.json.example` is a start and already names the image's own release.
@@ -31,8 +31,8 @@ What the image ships on `/boot/firmware`, from `image/boot-templates/` and
 
 | File | As shipped | Who changes it |
 |---|---|---|
-| `user-data` | `#cloud-config` and comments only, with an example between `# BEGIN example` and `# END example` | the cabinet's owner, or Raspberry Pi Imager |
-| `network-config` | comments only, with a netplan v2 example (Ethernet and Wi-Fi) | the cabinet's owner, or Raspberry Pi Imager |
+| `user-data` | `#cloud-config` and comments only, with an example between `# BEGIN example` and `# END example` | the cabinet's owner |
+| `network-config` | comments only, with a netplan v2 example (Ethernet and Wi-Fi) | the cabinet's owner |
 | `meta-data` | `dsmode: local`, `instance-id: arcade` | the owner, to make cloud-init run again ([first boot](#first-boot)) |
 | `arcade.conf` | `profile=file:///boot/firmware/profile.json` | the owner ([where the agent reads it](profile.md#where-the-agent-reads-it)) |
 | `profile.json.example` | a minimal profile with generic values, naming this image's own release (the layer writes the tag at build time) | nobody; copy it to `profile.json` |
@@ -53,13 +53,23 @@ Raspberry Pi's own `rpi-cloud-init-mods` package from `archive.raspberrypi.com`,
 `seedfrom: file:///boot/firmware`, whose `/usr/lib/netplan/00-network-manager-all.yaml` makes
 NetworkManager render netplan, and which orders cloud-init after `/boot/firmware` is mounted.
 Raspberry Pi's `cloud-init` package names the distro `raspberry-pi-os`, with default user `pi`
-(locked) and no fallback network configuration. The image overrides the distro class with
-`/etc/cloud/cloud.cfg.d/90_arcade.cfg` (from `image/files/90_arcade.cfg`): `system_info: distro:
-debian`. Raspberry Pi's class does not create the first user it is given: it renames the image's
-uid-1000 account to it with `userconf-pi`'s `userconf`, which would rename the frontend's `arcade`
-to the admin, and which the image does not install, so no admin (nor `pi`) was ever made. Debian's
-class creates users with `useradd`; Raspberry Pi's datasource, default user and network renderers
-stay. [The boot test](#the-boot-test) found this and proves the fix on every image.
+(locked). The image uses cloud-init's Debian distro class instead:
+`/etc/cloud/cloud.cfg.d/99_zz-arcade.cfg` (from `image/files/99_zz-arcade.cfg`) sets
+`system_info: distro: debian`. cloud-init merges `cloud.cfg.d` in name order, a later file winning,
+so the name sorts after `99_raspberry-pi.cfg`, and the smoke check fails if any file after it sets
+the distro. Raspberry Pi's class does not create the first user it is given: it renames the image's
+uid-1000 account to it with `userconf-pi`'s `userconf`, and that account is the frontend's
+`arcade`, which must keep its name. Debian's class creates users with `useradd`; Raspberry Pi's
+datasource, default user and network renderers stay. What the Debian class changes, accepted:
+
+- **Wired DHCP comes from cloud-init.** The Debian class ignores `disable_fallback_netcfg`, so when
+  `network-config` sets nothing cloud-init writes its fallback netplan configuration (DHCP on the
+  first wired interface), which NetworkManager renders. [The boot test](#the-boot-test) boots
+  exactly that.
+- **Raspberry Pi Imager's `rpi:` keys are ignored** (`interfaces`, USB gadget mode): their module,
+  `cc_raspberry_pi`, runs only under Raspberry Pi's class. Write `user-data` by hand, as
+  [the runbook](runbook-first-flash.md#2-flash-the-card) says, and answer No to Imager's OS
+  customisation.
 
 On first boot (steps 1 to 3 do not wait for each other):
 
@@ -184,7 +194,8 @@ fails naming every rule the image breaks:
   `nfs-common`, `network-manager`, `sudo`, `python3`, `linux-image-rpi-2712`, `raspi-firmware`, and
   `arcade-agent` at exactly the release's Debian version
   ([release tags and package versions](profile.md#release-tags-and-package-versions));
-- cloud-init's datasource is `[ NoCloud, None ]` seeded from `file:///boot/firmware`, it is not
+- cloud-init's datasource is `[ NoCloud, None ]` seeded from `file:///boot/firmware`, arcade's
+  `cloud.cfg.d` file sets the Debian distro class and no file after it sets another, it is not
   disabled and its units are enabled; NetworkManager, the SSH server and `arcade-growfs` are enabled;
   no SSH host keys are baked in;
 - no account has a password (every `/etc/shadow` field is `*`, `!`, `!!` or `!*`; an empty field

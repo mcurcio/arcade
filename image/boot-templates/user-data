@@ -4,8 +4,9 @@
 # The image creates no login of its own: this file is where the cabinet's admin account comes from.
 # As shipped it sets nothing, and cloud-init then creates Raspberry Pi OS's default user "pi" with a
 # locked password and no SSH key: nobody can log in, though the cabinet still converges from its
-# profile. Raspberry Pi Imager's OS customisation writes this file for you; to write it by hand,
-# uncomment the example below (remove "# " from each line) and replace its values.
+# profile. Write it by hand rather than with Raspberry Pi Imager's OS customisation: uncomment the
+# example below (remove "# " from each line) and replace its values. Imager's own "rpi:" keys
+# (interfaces, USB gadget mode) are ignored by this image's cloud-init (docs/image.md#first-boot).
 #
 # Generate the password hash with: openssl passwd -6
 # Reference: https://cloudinit.readthedocs.io/en/latest/reference/modules.html

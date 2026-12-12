@@ -57,8 +57,10 @@ when it offers OS customisation, choose **No** and set the card up by hand (step
 customisation one of two ways depending on the image, cloud-init files or a `firstrun.sh` script run
 from `cmdline.txt`; for a custom image it cannot tell which this image wants, and only the cloud-init
 files work here. Whether a given Imager version writes the right ones for this image has not been
-tried. If you did let it customise, check the boot partition afterwards: `cmdline.txt` must not
-mention `firstrun.sh`, and the `user-data` it wrote must look like the one below.
+tried, and its `rpi:` keys (interfaces, USB gadget mode) are ignored by this image's cloud-init
+([first boot](image.md#first-boot)). If you did let it customise, check the boot partition
+afterwards: `cmdline.txt` must not mention `firstrun.sh`, and the `user-data` it wrote must look
+like the one below.
 
 **dd** (Linux; on macOS use `/dev/rdiskN` after `diskutil unmountDisk`): find the card with `lsblk`,
 then

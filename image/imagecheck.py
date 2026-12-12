@@ -38,7 +38,7 @@ FRONTEND_USER = "arcade"
 FRONTEND_HOME = "/home/arcade"
 HOSTNAME = "arcade"
 KEYRING_PATH = "usr/share/keyrings/arcade-archive-keyring.gpg"
-ARCADE_CLOUD_CFG = "etc/cloud/cloud.cfg.d/90_arcade.cfg"
+ARCADE_CLOUD_CFG = "etc/cloud/cloud.cfg.d/99_zz-arcade.cfg"
 # The packages L0 is made of (docs/architecture.md#the-layers); the agent is checked by version too.
 REQUIRED_PACKAGES = (
     "cloud-init",
@@ -277,6 +277,24 @@ def check_partitions(sfdisk: dict) -> list[str]:
     return problems
 
 
+def cloud_distro(text: str) -> str | None:
+    """`system_info.distro` as a cloud-init config file sets it (top-level mapping, block style), or None."""
+    in_system_info = False
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            in_system_info = re.match(r"system_info:\s*$", line) is not None
+            inline = re.match(r"system_info:\s*\{.*\bdistro:\s*([\w.-]+)", line)
+            if inline:
+                return inline.group(1)
+        elif in_system_info:
+            match = re.match(r"\s+distro:\s*['\"]?([\w.-]+)['\"]?\s*(#.*)?$", line)
+            if match:
+                return match.group(1)
+    return None
+
+
 def check_boot(boot: Path, version: Version) -> list[str]:
     problems = []
 
@@ -369,9 +387,14 @@ def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
     if "seedfrom:file:///boot/firmware" not in compact:
         problems.append("cloud-init's NoCloud seed is not file:///boot/firmware")
     # Debian's distro class: Raspberry Pi's would rename the frontend user to user-data's admin
-    # (docs/image.md#first-boot).
-    if not re.search(r"^system_info:\s*\n\s+distro:\s*debian\s*$", text(ARCADE_CLOUD_CFG), re.MULTILINE):
+    # (docs/image.md#first-boot). cloud-init merges cloud.cfg.d in name order, a later file winning,
+    # so arcade's file must be the last one that sets the distro.
+    if cloud_distro(text(ARCADE_CLOUD_CFG)) != "debian":
         problems.append(f"/{ARCADE_CLOUD_CFG} does not set cloud-init's distro to debian")
+    setters = [p.name for p in sorted((root / "etc/cloud/cloud.cfg.d").glob("*.cfg"))
+               if cloud_distro(text(str(p.relative_to(root)))) is not None]
+    if setters and setters[-1] != Path(ARCADE_CLOUD_CFG).name:
+        problems.append(f"cloud.cfg.d/{setters[-1]} sets cloud-init's distro after {Path(ARCADE_CLOUD_CFG).name}")
     if (root / "etc/cloud/cloud-init.disabled").exists():
         problems.append("cloud-init is disabled (/etc/cloud/cloud-init.disabled)")
     wants = list((root / "etc/systemd/system").glob("*.wants/*"))
