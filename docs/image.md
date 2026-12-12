@@ -169,8 +169,9 @@ shellcheck image/*.sh image/files/*.sh image/tests/boot/init
 | `boot` | release or preview | | | [the boot test](#the-boot-test) of the `image` artifact (a release) or of the preview's cache entry; a preview then saves a proof for that exact entry |
 
 A release's image needs only the agent package, not the repository job, since its key is committed.
-The boot test needs only the image: it runs beside the repository job, and boots a preview's cached
-image with its placeholder key, since nothing in the test reads the key.
+The boot test needs only the image: it runs beside the repository job, and a preview boots the
+cached image from before `trust`, with its placeholder key. The test checks that the keyring is
+there, not which key it holds, and the trusted image is a test artifact, printed and never released.
 A preview's key is made by the job that signs ([release.md#signing](release.md#signing)), so its
 image is built and cached without it, and `trust` (after the repository job) makes it trust exactly
 its own run's key. The `build` job runs for a preview only when no entry holds an image of the same

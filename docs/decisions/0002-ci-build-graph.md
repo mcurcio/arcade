@@ -120,9 +120,11 @@ different bytes, which the next release would publish.
     ([image.md#the-boot-test](../image.md#the-boot-test)) and gates `ci` and a release's `publish`.
     A preview boots its cached image entry and saves a proof keyed by that exact entry and the
     test's own code, so an unchanged image costs nothing; a release always boots its artifact; the
-    warm leg boots the warm image so the next pull requests find its proof. The test lives under
-    `image/tests/`, which no image key counts, so changing it re-runs the boot and never rebuilds
-    the image.
+    warm leg boots the warm image so the next pull requests find its proof. The test's code lives
+    under `image/tests/boot/`, which no image key counts, so changing it re-runs the boot and never
+    rebuilds the image. The boot job itself is in `image.yml`, which the image key does count, so
+    editing that job rebuilds the image too. A preview boots the image before `trust`: the trusted
+    image is a test artifact, never released.
 15. **A schedule** (Monday and Thursday) re-earns every proof against the live archives, refreshes
     the entries before GitHub's seven idle days, and verifies the latest published release at its
     URL, so archive drift shows within days. It has its own concurrency group, so it never displaces
