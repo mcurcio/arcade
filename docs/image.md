@@ -66,6 +66,9 @@ datasource, default user and network renderers stay. What the Debian class chang
   `network-config` sets nothing cloud-init writes its fallback netplan configuration (DHCP on the
   first wired interface), which NetworkManager renders. [The boot test](#the-boot-test) boots
   exactly that.
+- **The hostname goes into `/etc/hosts`.** The same file sets `manage_etc_hosts: localhost`, so
+  cloud-init adds `user-data`'s hostname on `127.0.1.1` and leaves the rest of the file alone;
+  Debian's class does not add it otherwise, and the cabinet could not resolve its own name.
 - **Raspberry Pi Imager's `rpi:` keys are ignored** (`interfaces`, USB gadget mode): their module,
   `cc_raspberry_pi`, runs only under Raspberry Pi's class. Write `user-data` by hand, as
   [the runbook](runbook-first-flash.md#2-flash-the-card) says, and answer No to Imager's OS
