@@ -7,15 +7,18 @@
 #                uploaded. Needs only the agent package, not the repository.
 #   mode trust   a preview only: the cached image with this run's repository key written in, smoke
 #                checked again, so the image trusts exactly its own run's key.
+#   mode boot    the boot test (docs/image.md#the-boot-test): the image booted in QEMU with a NoCloud
+#                seed, its first boot checked over SSH. A release boots its `image` artifact; a preview
+#                its cache entry, and then saves a proof that skips the test for that exact entry.
 #
-# pipeline.yml calls both; by hand, name a run whose debs-agent artifact to use.
+# pipeline.yml calls all three; by hand, name a run whose debs-agent artifact to use.
 name: image
 
 on:
   workflow_call:
     inputs:
       mode:
-        description: "'build' or 'trust'"
+        description: "'build', 'trust' or 'boot'"
         type: string
         required: true
       flavor:
@@ -32,7 +35,7 @@ on:
         required: false
         default: ""
       image-key:
-        description: (trust) The exact cache entry of the preview image
+        description: (trust, boot) The exact cache entry of the preview image; (boot) empty for the image artifact
         type: string
         required: false
         default: ""
@@ -249,3 +252,80 @@ jobs:
             sha256sum "arcade-base-$plain.img"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  boot:
+    name: base image, boot test
+    if: inputs.mode == 'boot'
+    # arm64, as the image: QEMU uses KVM where the runner offers it, else emulates (docs/image.md#the-boot-test).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      RELEASE: ${{ inputs.version }}
+      FLAVOR: ${{ inputs.flavor }}
+      KEY: ${{ inputs.image-key }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - if: inputs.image-key != ''
+        id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out
+          key: ${{ inputs.image-key }}
+      - if: inputs.image-key == ''
+        name: Download image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/out
+      - name: The image and QEMU
+        env:
+          MATCHED: ${{ steps.image.outputs.cache-matched-key }}
+        run: |
+          if [ -n "$KEY" ] && [ "$MATCHED" != "$KEY" ]; then
+            echo "::error::entry $KEY is gone: use Re-run all jobs"
+            exit 1
+          fi
+          plain=$(python3 -I image/imagecheck.py version "$RELEASE" --field plain)
+          (cd "$RUNNER_TEMP/out" && sha256sum -c "arcade-base-$plain.img.xz.sha256")
+          echo "IMAGE=$RUNNER_TEMP/out/arcade-base-$plain.img.xz" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm mtools
+          # The runner's user may use KVM where the runner has it; boottest.py says which it used.
+          if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
+          ls -l /dev/kvm || true
+      - name: Boot test (docs/image.md#the-boot-test)
+        run: python3 -I image/tests/boot/boottest.py run --image "$IMAGE" --tag "$RELEASE" --out "$RUNNER_TEMP/boot"
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### Boot test of $RELEASE"
+            if [ -n "$KEY" ]; then echo "image from cache key \`$KEY\`"; fi
+            cat "$RUNNER_TEMP/boot/summary.md" 2>/dev/null || echo "no summary: the test stopped before booting"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boot-test-${{ inputs.flavor }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/boot/*.log
+            ${{ runner.temp }}/boot/*.md
+            ${{ runner.temp }}/boot/*.json
+            ${{ runner.temp }}/boot/guest
+          if-no-files-found: warn
+      # A preview's proof, after the test passed: it skips the test for this exact image entry
+      # (docs/release.md#caches-and-proofs). A release neither reads nor saves proofs.
+      - id: proof
+        if: env.KEY != ''
+        run: |
+          prefix=$(python3 -I release/ci-plan.py key proof-image-boot --entry "$KEY")
+          mkdir -p "$RUNNER_TEMP/proof"
+          cp "$RUNNER_TEMP/boot/report.json" "$RUNNER_TEMP/boot/summary.md" "$RUNNER_TEMP/proof/"
+          echo "key=$prefix-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - if: env.KEY != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/proof
+          key: ${{ steps.proof.outputs.key }}

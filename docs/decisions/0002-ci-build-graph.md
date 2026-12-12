@@ -115,7 +115,15 @@ different bytes, which the next release would publish.
     ([emulators.md#the-set-and-its-index](../emulators.md#the-set-and-its-index)).
 13. **`ci` holds every job to the plan.** A job the plan said to run must succeed and a release must
     pass every gate, so a planning bug that skips a gate fails the check instead of passing it.
-14. **A schedule** (Monday and Thursday) re-earns every proof against the live archives, refreshes
+14. **A boot test, cached like a check** (added 2026-12-12, at the owner's request for a real image
+    boot in a VM in CI): `image-boot` boots the image in QEMU beside `repo`
+    ([image.md#the-boot-test](../image.md#the-boot-test)) and gates `ci` and a release's `publish`.
+    A preview boots its cached image entry and saves a proof keyed by that exact entry and the
+    test's own code, so an unchanged image costs nothing; a release always boots its artifact; the
+    warm leg boots the warm image so the next pull requests find its proof. The test lives under
+    `image/tests/`, which no image key counts, so changing it re-runs the boot and never rebuilds
+    the image.
+15. **A schedule** (Monday and Thursday) re-earns every proof against the live archives, refreshes
     the entries before GitHub's seven idle days, and verifies the latest published release at its
     URL, so archive drift shows within days. It has its own concurrency group, so it never displaces
     a pending release.
@@ -135,9 +143,10 @@ flowchart LR
   checks
   build --> collect --> install["emulators: install test"]
   agent --> image
+  image --> boot["image-boot"]
   agent & platform & collect --> repo
   image & repo --> trust["image-trust (preview)"]
-  checks & repo & image & install --> publish --> verify
+  checks & repo & image & boot & install --> publish --> verify
   plan -.release.-> warm["agent / platform / repo / image warm (preview)"]
 ```
 

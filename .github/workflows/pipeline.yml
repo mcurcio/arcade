@@ -82,6 +82,7 @@ jobs:
       repo_checks: ${{ steps.plan.outputs.repo_checks }}
       image: ${{ steps.plan.outputs.image }}
       image_key: ${{ steps.plan.outputs.image_key }}
+      image_boot: ${{ steps.plan.outputs.image_boot }}
       warm_agent_prefix: ${{ steps.plan.outputs.warm_agent_prefix }}
       warm_agent_key: ${{ steps.plan.outputs.warm_agent_key }}
       warm_platform_prefix: ${{ steps.plan.outputs.warm_platform_prefix }}
@@ -89,6 +90,8 @@ jobs:
       warm_platform_install: ${{ steps.plan.outputs.warm_platform_install }}
       warm_repo_checks: ${{ steps.plan.outputs.warm_repo_checks }}
       warm_image: ${{ steps.plan.outputs.warm_image }}
+      warm_image_key: ${{ steps.plan.outputs.warm_image_key }}
+      warm_image_boot: ${{ steps.plan.outputs.warm_image_boot }}
     env:
       GH_TOKEN: ${{ github.token }}
       PR: ${{ github.event.pull_request.number }}
@@ -228,10 +231,22 @@ jobs:
       version: ${{ needs.plan.outputs.tag }}
       image-key: ${{ needs.image.outputs.key || needs.plan.outputs.image_key }}
 
+  # The image booted in QEMU (docs/image.md#the-boot-test), beside the repository job: it needs only
+  # the image, not its run's key. A preview's proof skips it for an image entry it already booted.
+  image-boot:
+    needs: [plan, image]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.plan.outputs.image_boot == 'run' }}
+    uses: ./.github/workflows/image.yml
+    with:
+      mode: boot
+      flavor: ${{ needs.plan.outputs.flavor }}
+      version: ${{ needs.plan.outputs.tag }}
+      image-key: ${{ needs.image.outputs.key || needs.plan.outputs.image_key }}
+
   publish:
     name: publish
     # checks too: a release never goes out while a check fails (docs/release.md#the-pipeline).
-    needs: [plan, checks, repo, image, emulators]
+    needs: [plan, checks, repo, image, image-boot, emulators]
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -391,6 +406,17 @@ jobs:
       version: ${{ needs.plan.outputs.preview_tag }}
       agent-key: ${{ needs.agent-warm.outputs.key }}
 
+  # The warm image's boot test, so the next pull requests find its proof.
+  image-boot-warm:
+    needs: [plan, image-warm]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.plan.outputs.flavor == 'release' && needs.plan.outputs.warm_image_boot == 'run' && (needs.image-warm.outputs.key || needs.plan.outputs.warm_image_key) != '' }}
+    uses: ./.github/workflows/image.yml
+    with:
+      mode: boot
+      flavor: preview
+      version: ${{ needs.plan.outputs.preview_tag }}
+      image-key: ${{ needs.image-warm.outputs.key || needs.plan.outputs.warm_image_key }}
+
   # The schedule verifies the latest published release where cabinets read it, so drift in the live
   # archives that breaks an install shows within days (docs/release.md#verifying-a-release).
   latest:
@@ -441,8 +467,8 @@ jobs:
   # module's failure is absorbed inside emulators.yml.
   ci:
     name: ci
-    needs: [plan, checks, agent, platform, emulators, repo, image, image-trust, publish, verify,
-            agent-warm, platform-warm, repo-warm, image-warm, latest]
+    needs: [plan, checks, agent, platform, emulators, repo, image, image-trust, image-boot, publish, verify,
+            agent-warm, platform-warm, repo-warm, image-warm, image-boot-warm, latest]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -467,12 +493,15 @@ jobs:
           R_IMAGE: ${{ needs.image.result }}
           F_IMAGE: ${{ needs.plan.outputs.image }}
           R_IMAGE_TRUST: ${{ needs.image-trust.result }}
+          R_IMAGE_BOOT: ${{ needs.image-boot.result }}
+          F_IMAGE_BOOT: ${{ needs.plan.outputs.image_boot }}
           R_PUBLISH: ${{ needs.publish.result }}
           R_VERIFY: ${{ needs.verify.result }}
           R_AGENT_WARM: ${{ needs.agent-warm.result }}
           R_PLATFORM_WARM: ${{ needs.platform-warm.result }}
           R_REPO_WARM: ${{ needs.repo-warm.result }}
           R_IMAGE_WARM: ${{ needs.image-warm.result }}
+          R_IMAGE_BOOT_WARM: ${{ needs.image-boot-warm.result }}
           R_LATEST: ${{ needs.latest.result }}
         run: |
           bad=0
@@ -496,12 +525,14 @@ jobs:
           want repo "$R_REPO" success
           want image "$R_IMAGE" "$(must "$F_IMAGE" run)"
           want image-trust "$R_IMAGE_TRUST" "$(must "$FLAVOR" preview)"
+          want image-boot "$R_IMAGE_BOOT" "$(must "$F_IMAGE_BOOT" run)"
           want publish "$R_PUBLISH" "$(must "$PUBLISH" true)"
           want verify "$R_VERIFY" "$(must "$PUBLISHED" true)"
           want agent-warm "$R_AGENT_WARM" "$(must "$FLAVOR" release)"
           want platform-warm "$R_PLATFORM_WARM" "$(must "$FLAVOR" release)"
           want repo-warm "$R_REPO_WARM" any
           want image-warm "$R_IMAGE_WARM" any
+          want image-boot-warm "$R_IMAGE_BOOT_WARM" any
           want latest "$R_LATEST" "$(must "$EVENT" schedule)"
           if [ "$bad" -ne 0 ]; then
             echo "::error::A job failed, was cancelled, or did not run where the plan said it must; its own log says why."

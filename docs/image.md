@@ -133,7 +133,7 @@ workflow then runs the smoke check and compresses the image with xz.
 Locally, without arm64, the checks are:
 
 ```bash
-python3 -m unittest discover -s image/tests       # imagecheck.py and the boot templates
+python3 -m unittest discover -s image/tests       # imagecheck.py, the boot templates, the boot test's logic
 shellcheck image/*.sh image/files/*.sh
 ```
 
@@ -147,8 +147,11 @@ shellcheck image/*.sh image/files/*.sh
 | `build` | release | the run's `debs-agent` | the committed stable key, `release/keys/arcade-archive-keyring.asc` ([release.md#signing](release.md#signing)) | the smoke check with that key's fingerprint, `xz -T0 -6`, the artifact `image` (`arcade-base-<version>.img.xz` and its `.sha256`) |
 | `build` | preview | its cache entry, by exact key | a placeholder key whose private half is thrown away at once | the smoke check, `xz -T0 -1`, saved as a cache entry (the image, its `.sha256` and the smoke log); never uploaded |
 | `trust` | preview | | the run's own key, from `apt-pubkey-preview` | the cached image restored, [`trust-keyring.sh`](../image/trust-keyring.sh) writing the run's key over the placeholder in the root partition, the smoke check again; the summary prints its SHA-256 |
+| `boot` | release or preview | | | [the boot test](#the-boot-test) of the `image` artifact (a release) or of the preview's cache entry; a preview then saves a proof for that exact entry |
 
 A release's image needs only the agent package, not the repository job, since its key is committed.
+The boot test needs only the image: it runs beside the repository job, and boots a preview's cached
+image with its placeholder key, since nothing in the test reads the key.
 A preview's key is made by the job that signs ([release.md#signing](release.md#signing)), so its
 image is built and cached without it, and `trust` (after the repository job) makes it trust exactly
 its own run's key. The `build` job runs for a preview only when no entry holds an image of the same
@@ -194,9 +197,106 @@ tools: the `user-data` example with `cloud-init schema`, the `network-config` ex
 `netplan generate` and NetworkManager as renderer (it must produce the Ethernet and the Wi-Fi
 connections). The tests in `image/tests/` prove each rule of `imagecheck.py` against fake trees.
 
-What it cannot prove: that the image boots, that cloud-init applies the seed on real hardware, that
-Wi-Fi and `arcade-growfs` work on a card. Those need a Raspberry Pi 5
+What it cannot prove: that the image boots and applies its seed; [the boot test](#the-boot-test)
+does that in a virtual machine. Neither proves the Raspberry Pi firmware and kernel, Wi-Fi, or
+`arcade-growfs` on a card: those need a Raspberry Pi 5
 ([decision 0001](decisions/0001-arcade-architecture.md)).
+
+## The boot test
+
+[`image/tests/boot/boottest.py`](../image/tests/boot/boottest.py) boots the built image in QEMU and
+checks its first boot from the outside, the way an owner would after flashing it
+([the runbook](runbook-first-flash.md)). CI runs it as `image.yml`'s `boot` mode on every image a
+run builds or uses ([CI](#ci)); `ci` and a release's `publish` wait for it.
+
+### How it boots
+
+There is no Raspberry Pi 5 machine in QEMU, so the image boots on the generic `virt` machine. The
+image's own kernel (`kernel_2712.img`) cannot boot there: its configuration has no
+`CONFIG_PCI_HOST_GENERIC`, no `CONFIG_VIRTIO_PCI` and no `CONFIG_VIRTIO_MMIO`, so it finds no disk
+on any device `virt` offers, and no ACPI either. The test therefore boots the image's root
+partition under Debian trixie's own arm64 kernel, the `arm64-16k` flavour (the image's ext4 has
+16 KiB blocks, which a 4 KiB-page kernel cannot mount), from
+[`image/tests/boot/pins.json`](../image/tests/boot/pins.json): a snapshot.debian.org time, the
+package's pool path and its SHA-256, checked before use, with Debian's `busybox-static` likewise.
+
+From the kernel package the test builds a small initramfs ([`init`](../image/tests/boot/init)): it
+loads the virtio disk and ext4 drivers, mounts the image's root partition read-only, puts that
+kernel's modules on a RAM file system over `/usr/lib/modules` (the disk keeps the Raspberry Pi
+kernel's, untouched), and hands over to the image's own `/sbin/init`. From there everything is the
+image's: systemd, udev, the fstab, cloud-init, NetworkManager, the SSH server and `arcade-agent`.
+QEMU runs with KVM where the host is arm64 and offers `/dev/kvm`, else emulating the CPU (TCG);
+the summary says which. A boot under emulation takes about three minutes on four cores.
+
+The disk is a copy of the image, decompressed and grown to 4 GiB, as a card bigger than the image
+is. Before the boot the test writes onto its boot partition, with mtools, what an owner writes:
+
+- `user-data`: [the runbook's](runbook-first-flash.md#user-data-the-admin-login), filled in with a
+  user `tester`, a hostname, an `openssl passwd -6` hash of a random password and a fresh ed25519
+  key, all made for the run and thrown away after it;
+- `network-config`: a fixed address (`10.0.2.20/24`) for the interface with the VM's MAC address,
+  which DHCP never hands out, so reaching it proves the file was applied; no name server;
+- `arcade.conf`: `profile=http://10.0.2.100/profile.json`.
+
+The VM's network is QEMU's user-mode network with `restrict=on`: the guest reaches nothing outside
+but two forwards, SSH from the host to `10.0.2.20`, and HTTP from the guest to `10.0.2.100`, which
+`boottest.py serve` answers on the host with a minimal valid profile (one system, a generic share)
+naming the image's own release, and logs each request.
+
+### What it checks
+
+Each wait is for an event, under one deadline (25 minutes from QEMU's start); the login gives up
+five minutes after the serial console shows a login prompt, since by then the boot is done and a
+failed login is a seed that was not applied:
+
+| Check | How |
+|---|---|
+| The login | SSH as `tester` with the generated key, to the fixed address; `id`, the hostname, passwordless `sudo`, and `/etc/shadow`'s hash equal to the generated one |
+| The network | `ip addr` holds `10.0.2.20/24` |
+| cloud-init | `cloud-init status --wait`, then `status: done` with no errors and no recoverable errors but the allowed ones below; seeded from `/boot/firmware`; the frontend user still `arcade`, uid 1000, home `/home/arcade` |
+| systemd | `systemctl is-system-running --wait`, and no failed unit but the allowed ones below |
+| `arcade-growfs` | the root file system bigger than the flashed partition, and its stamp written |
+| `arcade-agent` | both timers, the repair and the message units enabled; the boot timer's run ends with `/var/lib/arcade-agent/last-result.json`: the profile `fetched` over `http`, validated by the `bundled` schema, the release the image's own, the apt source written for that release, and exactly one error, apt having no package index for it; the host's log shows the profile's `GET`; the setup message still on tty1 |
+
+The agent's run stops at apt by design: the release's repository is a GitHub release download URL
+that the agent builds from the profile's tag ([packages](agent.md#packages)), the guest has no route
+to it, and a preview's or an unpublished release's tag has no repository there anyway. So the test
+proves the agent's start, its fetch and validation of the profile and its first apt step, not an
+install; installing a release is [the install check](release.md#the-install-check)'s.
+
+Allowed, each because the VM is not a cabinet (`ALLOWED_FAILED_UNITS` and
+`ALLOWED_CLOUD_INIT_WARNINGS` in `boottest.py`; the summary names each one seen, and an allowed
+unit that no longer fails):
+
+- `rpi-eeprom-update.service` fails: it reads the Raspberry Pi 5's bootloader EEPROM, which `virt`
+  does not have.
+- cloud-init warns `Could not find module named cc_netplan_nm_patch`: Raspberry Pi's `cloud.cfg`
+  lists the module, and Raspberry Pi's cloud-init package does not ship it; a cabinet skips it too.
+
+What it proves: that the image's root file system boots to a running system; cloud-init applies a
+NoCloud seed from the boot partition (user, password hash, SSH key, hostname, a fixed address
+rendered by NetworkManager); the SSH server makes host keys and lets the user in; `arcade-growfs`
+grows the root; the agent's units start it after boot and it reads `arcade.conf`, fetches and
+validates the profile and writes the release's apt source. What it does not prove: the Raspberry Pi
+firmware, `config.txt`, the Pi kernel and its initramfs, device trees, the ControlBlock's SPI, Wi-Fi,
+the console on HDMI, an install from the repository, or anything after the agent's apt step.
+
+On a failure the job uploads `boot-test-<flavor>-<attempt>`: the serial console (`serial.log`),
+QEMU's output, the report and summary, and `guest/`: cloud-init's logs, the agent's result and the
+whole journal, read from the stopped disk with debugfs and journalctl, so they are there even when
+nobody could log in.
+
+### Running it
+
+On any Linux host with `qemu-system-aarch64` (Debian and Ubuntu: `qemu-system-arm`), `xz`, mtools,
+kmod's `depmod`, `openssl`, `ssh`, `debugfs` and `journalctl`:
+
+```bash
+python3 image/tests/boot/boottest.py run --image arcade-base-0.1.0.img.xz --tag v0.1.0 --out /tmp/boot
+```
+
+`--cache DIR` keeps the downloaded packages between runs; `--accel tcg` forces emulation.
+`python3 -m unittest discover -s image/tests` tests its logic without QEMU.
 
 ## Changing it
 
@@ -211,3 +311,7 @@ Wi-Fi and `arcade-growfs` work on a card. Those need a Raspberry Pi 5
   purge, `image-rpios`'s output name and `rpi-boot-firmware`'s `config.txt.d` fragments.
 - **The size of the image**: `boot_part_size` and `root_part_size` in
   `image/config/arcade-base.yaml`; the root only has to hold L0, since `arcade-growfs` grows it.
+- **The boot test's kernel**: take a newer snapshot's `linux-image-*-arm64-16k-unsigned` and
+  `busybox-static` (path and `SHA256` from that snapshot's `dists/trixie/main/binary-arm64/Packages`)
+  into `image/tests/boot/pins.json`, and run the boot test. A unit that newly fails in the VM is
+  fixed, or allowed in `boottest.py` with the reason it cannot work there and does on a cabinet.

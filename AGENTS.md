@@ -36,7 +36,7 @@ Each part owns only its paths.
 | `examples/profile.example.json` | A generic profile that must validate | foundation |
 | `scripts/` | Repository-wide checks (`check-schema.py`, `check-links.py`) and their tests | foundation |
 | `agent/` | `arcade-agent`: source, tests, `debian/` | agent |
-| `image/` | rpi-image-gen config and layers, cloud-init seed templates, `arcade.conf` | image |
+| `image/` | rpi-image-gen config and layers, cloud-init seed templates, `arcade.conf`, the smoke check and the boot test (`image/tests/boot/`) | image |
 | `packages/arcade-controlblock/`, `packages/arcade-defaults/`, `packages/arcade/` | Platform and defaults packages | platform |
 | `emulators/` | RetroPie-Setup pin, module list, build and debhelper packaging | emulators |
 | `release/` | apt repository assembly, signing, version computation | release |
