@@ -6,6 +6,9 @@ Description=arcade: "setting up" message on the first boot
 Documentation=https://github.com/mcurcio/arcade/blob/main/docs/agent.md
 ConditionPathExists=!/var/lib/arcade-agent/profile.json
 After=systemd-user-sessions.service
+# tty1 is the frontend's once it runs: starting the frontend stops the message (the script also
+# stops by itself when the frontend runs or someone logs in on tty1).
+Conflicts=arcade-frontend.service
 
 [Service]
 Type=simple

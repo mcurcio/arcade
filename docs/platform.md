@@ -132,8 +132,8 @@ profile and are left unbound.
 [restarting the frontend](agent.md#restarting-the-frontend)) runs `/usr/bin/emulationstation` as
 the user `arcade` on tty1: a logind session (`PAMName=login`) gives it the DRM device and the input
 devices, and `SDL_VIDEODRIVER=kmsdrm` makes SDL draw through KMS with no X. It conflicts with
-`getty@tty1.service`, starts after the agent's first-boot message (which ends by itself on the
-first converge, [the first-boot message](agent.md#the-first-boot-message)) and after the NFS mounts
+`getty@tty1.service`, stops the agent's first-boot message by starting (that unit conflicts with
+it, [the first-boot message](agent.md#the-first-boot-message)), starts after the NFS mounts
 (`remote-fs.target`), restarts on exit, and is enabled at install but never started, stopped or
 restarted by a maintainer script (the agent runs apt and handles the frontend itself).
 
