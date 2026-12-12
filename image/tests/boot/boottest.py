@@ -4,15 +4,15 @@ its first boot from the outside, the way a cabinet's owner would after flashing 
 
     boottest.py run --image IMG[.xz] --tag TAG --out DIR [--cache DIR] [--accel auto|kvm|tcg]
                     [--deadline SECONDS]
-    boottest.py serve --root DIR --log FILE      one HTTP exchange on stdin/stdout (QEMU's guestfwd)
 
-`run` copies the image, writes a NoCloud seed onto its boot partition as docs/runbook-first-flash.md
-says (a generated user, password hash and SSH key, a fixed address, a profile URL), boots it on
-QEMU's `virt` machine under the pinned Debian kernel (pins.json), and then checks over SSH, with
-event-gated waits under one deadline: the login, cloud-init, systemd, the root partition's growth,
-and arcade-agent's first converge against a profile served from this host. It writes the serial
-console, a report and, when it can still log in, the guest's journal to --out, and exits 1 naming
-every check that failed.
+`run` copies the image and writes onto its boot partition what docs/runbook-first-flash.md has the
+owner write (user-data with a generated user, password hash and SSH key, and profile.json), leaving
+the shipped network-config and arcade.conf as they are. It boots it on QEMU's `virt` machine under
+the pinned Debian kernel (pins.json), and then checks over SSH, with event-gated waits under one
+deadline: the login, the network, cloud-init, systemd, the root partition's growth, and
+arcade-agent's first converge against the profile on the boot partition. It writes the serial
+console and a report to --out and, when a check failed, the guest's logs read from its stopped
+disk, and exits 1 naming every check that failed.
 
 Standard library only; needs qemu-system-aarch64, xz, mtools (mcopy), depmod (kmod), openssl and
 ssh on the host. Nothing it generates (keys, password) outlives the run.
@@ -49,15 +49,13 @@ PINS = HERE / "pins.json"
 INIT = HERE / "init"
 SNAPSHOT_URL = "https://snapshot.debian.org/archive/debian/{snapshot}/{path}"
 
-# The guest's network: QEMU's user-mode network (10.0.2.0/24, gateway 10.0.2.2, DNS 10.0.2.3) with
-# restrict=on, so the guest reaches nothing but the two forwards below. The seed gives the guest a
-# fixed address that DHCP never hands out, so reaching it proves network-config was applied, and no
-# name server: nothing could answer, and without one apt fails at once instead of after timeouts.
+# The guest's network: QEMU's user-mode network with restrict=on, so the guest reaches nothing but
+# the SSH forward below. Its DHCP server hands the first client 10.0.2.15 and names 10.0.2.3 as the
+# name server, which restrict=on leaves unanswered. The shipped network-config sets nothing, so the
+# guest has that address only if DHCP ran on the wired interface (docs/image.md#first-boot).
 GUEST_MAC = "52:54:00:a7:c0:01"
-GUEST_IP = "10.0.2.20"
-GATEWAY = "10.0.2.2"
-PROFILE_IP = "10.0.2.100"  # guestfwd: the guest's HTTP to here is answered by `serve` on this host
-PROFILE_URL = f"http://{PROFILE_IP}/profile.json"
+GUEST_IP = "10.0.2.15"
+PROFILE_PATH = "/boot/firmware/profile.json"  # arcade.conf's default, as shipped
 USER = "tester"
 HOSTNAME = "arcade-boot-test"
 # Bigger than the image, as every SD card is: arcade-growfs must grow the root into the rest.
@@ -78,11 +76,25 @@ AGENT_UNITS_ENABLED = ("arcade-agent-boot.timer", "arcade-agent.timer", "arcade-
 ALLOWED_FAILED_UNITS = {
     "rpi-eeprom-update.service": "it reads the Raspberry Pi 5's bootloader EEPROM, which the virt machine does not have",
 }
-# cloud-init warnings allowed in `cloud-init status`'s recoverable errors, each with its reason.
+# Services allowed to have restarted, or to be activating, once the first converge has run, each with
+# its reason. Any other service that restarted or is stuck activating fails the test.
+ALLOWED_RESTARTING = {
+    "arcade-agent.service": "its converge fails in the VM at apt-get update, by design (the guest reaches no "
+    "network), and Restart=on-failure tries it again (docs/agent.md#the-units)",
+}
+# cloud-init warnings allowed in `cloud-init status`'s recoverable errors, each matched whole, with its reason.
 ALLOWED_CLOUD_INIT_WARNINGS = {
-    "Could not find module named cc_netplan_nm_patch": "Raspberry Pi's cloud.cfg lists netplan_nm_patch among the "
+    "Could not find module named cc_netplan_nm_patch (searched ['cc_netplan_nm_patch', "
+    "'cloudinit.config.cc_netplan_nm_patch'])": "Raspberry Pi's cloud.cfg lists netplan_nm_patch among the "
     "final modules, and Raspberry Pi's cloud-init package does not ship it; on a cabinet too, the module is skipped",
 }
+# The only way `apt-get update` of the release's source may fail in the VM: the name of its host does
+# not resolve, since restrict=on answers no DNS. Anything that reaches further than name resolution
+# (a certificate, the signature, the source's own syntax) is a fault of the image or the agent.
+APT_RESOLVE_FAILURE = re.compile(r"(Temporary failure resolving|Could not resolve) '?github\.com'?")
+APT_FORBIDDEN = re.compile(r"certificate|NO_PUBKEY|not signed|Signed-By|signed-by|GPG error|could not be verified|"
+                           r"[Mm]alformed|Conflicting values|Unable to parse|does not have a Release file", re.IGNORECASE)
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 FRONTEND_USER = "arcade:x:1000:1000::/home/arcade:/bin/bash"
 
 
@@ -297,8 +309,7 @@ class Seed:
     def __post_init__(self) -> None:
         self.files = {
             "user-data": user_data(self.public_key, self.password_hash),
-            "network-config": NETWORK_CONFIG,
-            "arcade.conf": f"profile={PROFILE_URL}\n",
+            "profile.json": json.dumps(test_profile(self.tag), indent=2) + "\n",
         }
 
 
@@ -319,20 +330,6 @@ def user_data(public_key: str, password_hash: str) -> str:
         f'      - "{public_key}"\n'
         "ssh_pwauth: false\n"
     )
-
-
-NETWORK_CONFIG = (
-    "network:\n"
-    "  version: 2\n"
-    "  ethernets:\n"
-    "    lan:\n"
-    "      match:\n"
-    f'        macaddress: "{GUEST_MAC}"\n'
-    f"      addresses: [{GUEST_IP}/24]\n"
-    "      routes:\n"
-    f"        - to: default\n"
-    f"          via: {GATEWAY}\n"
-)
 
 
 def test_profile(tag: str) -> dict:
@@ -391,10 +388,8 @@ def pick_accel(choice: str) -> str:
     return choice
 
 
-def qemu_argv(accel: str, guest: Guest, disk: Path, serial: Path, ssh_port: int, serve_cmd: str,
-              cpus: int, memory_mb: int = 2048) -> list[str]:
-    # QEMU's option parser takes ",," for a literal comma.
-    forward = serve_cmd.replace(",", ",,")
+def qemu_argv(accel: str, guest: Guest, disk: Path, serial: Path, ssh_port: int, cpus: int,
+              memory_mb: int = 2048) -> list[str]:
     cpu = ["-accel", "kvm", "-cpu", "host"] if accel == "kvm" else \
         ["-accel", "tcg,thread=multi", "-cpu", "max,pauth-impdef=on"]
     return [
@@ -403,8 +398,7 @@ def qemu_argv(accel: str, guest: Guest, disk: Path, serial: Path, ssh_port: int,
         "-kernel", str(guest.kernel), "-initrd", str(guest.initrd), "-append", CMDLINE,
         "-drive", f"file={disk},format=raw,if=none,id=disk,cache=unsafe",
         "-device", "virtio-blk-pci,drive=disk",
-        "-netdev", f"user,id=net,restrict=on,hostfwd=tcp:127.0.0.1:{ssh_port}-{GUEST_IP}:22,"
-                   f"guestfwd=tcp:{PROFILE_IP}:80-cmd:{forward}",
+        "-netdev", f"user,id=net,restrict=on,hostfwd=tcp:127.0.0.1:{ssh_port}-{GUEST_IP}:22",
         # romfile= : no PXE boot ROM, so no ipxe-qemu package is needed; the kernel is given directly.
         "-device", f"virtio-net-pci,netdev=net,mac={GUEST_MAC},romfile=",
         "-device", "virtio-rng-pci",
@@ -435,6 +429,42 @@ class Report:
         return [name for name, ok, _ in self.checks if not ok]
 
 
+def check_restarts(show: str, activating: list[str],
+                   allowed: dict[str, str] = ALLOWED_RESTARTING) -> tuple[list[str], list[str]]:
+    """(problems, allowed entries seen) from `systemctl show -p Id -p NRestarts` over every service
+    and the units `systemctl list-units --state=activating` names."""
+    problems, seen = [], []
+    for block in show.strip().split("\n\n"):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        unit, restarts = props.get("Id", ""), props.get("NRestarts", "")
+        if not unit or not restarts.isdigit():
+            problems.append(f"systemctl show printed {block!r}")
+        elif int(restarts) and unit in allowed:
+            seen.append(f"{unit} restarted {restarts} times, allowed: {allowed[unit]}")
+        elif int(restarts):
+            problems.append(f"{unit} restarted {restarts} times")
+    for unit in activating:
+        if unit in allowed:
+            seen.append(f"{unit} activating, allowed: {allowed[unit]}")
+        else:
+            problems.append(f"{unit} is stuck activating")
+    return problems, seen
+
+
+def check_apt_update(output: str) -> list[str]:
+    """Every way the guest's `apt-get update` of the release's source departs from failing at name
+    resolution alone (APT_RESOLVE_FAILURE)."""
+    problems = [f"apt said {line.strip()!r}" for line in output.splitlines() if APT_FORBIDDEN.search(line)]
+    if not APT_RESOLVE_FAILURE.search(output):
+        problems.append("apt did not fail at resolving github.com")
+    for line in output.splitlines():
+        if line.startswith("E:"):
+            problems.append(f"apt said {line.strip()!r}")
+        elif line.startswith("W: Failed to fetch") and not APT_RESOLVE_FAILURE.search(line):
+            problems.append(f"apt failed otherwise: {line.strip()!r}")
+    return list(dict.fromkeys(problems))
+
+
 def check_failed_units(failed: list[str], allowed: dict[str, str] = ALLOWED_FAILED_UNITS) -> tuple[bool, str]:
     unexpected = sorted(set(failed) - set(allowed))
     allowed_hit = sorted(set(failed) & set(allowed))
@@ -445,12 +475,12 @@ def check_failed_units(failed: list[str], allowed: dict[str, str] = ALLOWED_FAIL
 
 
 def check_agent_result(result: dict, tag: str) -> list[str]:
-    """What arcade-agent's first converge must have reached in the VM: the profile fetched over HTTP
-    and validated with the agent's bundled schema, the release's apt source written, and the run
-    stopped at `apt-get update`, since the guest has no route to the release's repository
+    """What arcade-agent's first converge must have reached in the VM: the profile read from the boot
+    partition and validated with the agent's bundled schema, the release's apt source written, and
+    the run stopped at `apt-get update`, since the guest has no route to the release's repository
     (docs/image.md#the-boot-test). Returns every way the result departs from that."""
     problems = []
-    expect = {"profile": "fetched", "schema": "bundled", "release": tag, "profile_url_scheme": "http",
+    expect = {"profile": "fetched", "schema": "bundled", "release": tag, "profile_url_scheme": "file",
               "result": "failed"}
     for key, value in expect.items():
         if result.get(key) != value:
@@ -478,7 +508,7 @@ def check_cloud_init(status: dict, allowed: dict[str, str] = ALLOWED_CLOUD_INIT_
         problems.append(f"errors: {status['errors']}")
     for level, messages in (status.get("recoverable_errors") or {}).items():
         for message in messages:
-            reason = next((r for prefix, r in allowed.items() if message.startswith(prefix)), None)
+            reason = allowed.get(message)
             if level == "WARNING" and reason:
                 seen.append(f"{message} (allowed: {reason})")
             else:
@@ -555,12 +585,12 @@ def remaining(deadline: float) -> float:
     return max(1.0, deadline - time.monotonic())
 
 
-def run_checks(vm: Vm, report: Report, seed: Seed, root_bytes: int, serve_log: Path, serial: Path, deadline: float,
+def run_checks(vm: Vm, report: Report, seed: Seed, root_bytes: int, serial: Path, deadline: float,
                started: float) -> None:
     def mark(name: str) -> None:
         report.timings[name] = round(time.monotonic() - started, 1)
 
-    # The login: the injected user with the injected key, over the injected fixed address.
+    # The login: the injected user with the injected key, over the address DHCP gave.
     wait_for("an SSH login as the seeded user", lambda: vm.ssh("true", timeout=30).returncode == 0, vm, deadline,
              give_up=LoginGrace(serial))
     mark("ssh login")
@@ -568,11 +598,19 @@ def run_checks(vm: Vm, report: Report, seed: Seed, root_bytes: int, serve_log: P
     report.add("login with the seeded key", who[:1] == [USER], " ".join(who))
     report.add("hostname from user-data", who[1:2] == [HOSTNAME], " ".join(who[1:2]))
     report.add("passwordless sudo from user-data", who[2:3] == ["sudo-ok"])
+    own = vm.ssh("getent hosts \"$(hostname)\"")
+    report.add("the hostname resolves", own.returncode == 0, own.stdout.strip())
     shadow = vm.ssh(f"sudo -n getent shadow {USER}").stdout.split(":")
     report.add("password hash from user-data", shadow[1:2] == [seed.password_hash])
     addresses = vm.ssh("ip -4 -o addr show").stdout
-    report.add("fixed address from network-config", f"inet {GUEST_IP}/24" in addresses,
+    report.add("wired address from DHCP", f"inet {GUEST_IP}/24" in addresses,
                " ".join(re.findall(r"inet (\S+)", addresses)))
+    # cloud-init's fallback configuration, rendered by NetworkManager through netplan (docs/image.md#first-boot).
+    active = vm.ssh("nmcli -t -f NAME,TYPE,DEVICE,FILENAME connection show --active")
+    netplan = [line for line in active.stdout.splitlines()
+               if ":802-3-ethernet:" in line and "/NetworkManager/system-connections/netplan-" in line]
+    report.add("NetworkManager runs cloud-init's connection", active.returncode == 0 and bool(netplan),
+               active.stdout.strip() or active.stderr.strip())
 
     # cloud-init, waited for by cloud-init itself.
     vm.ssh(f"timeout {int(remaining(deadline))} cloud-init status --wait", timeout=remaining(deadline) + 30)
@@ -592,9 +630,11 @@ def run_checks(vm: Vm, report: Report, seed: Seed, root_bytes: int, serve_log: P
     state = vm.ssh(f"timeout {int(remaining(deadline))} systemctl is-system-running --wait",
                    timeout=remaining(deadline) + 30).stdout.strip()
     mark("boot finished")
-    failed = vm.ssh("systemctl list-units --failed --plain --no-legend --full").stdout.split("\n")
-    failed_units = [line.split()[0] for line in failed if line.strip()]
+    failed = vm.ssh("systemctl list-units --failed --plain --no-legend --full")
+    failed_units = [line.split()[0] for line in failed.stdout.splitlines() if line.strip()]
     ok, detail = check_failed_units(failed_units)
+    if failed.returncode:
+        ok, detail = False, f"systemctl list-units exited {failed.returncode}: {failed.stderr.strip()}"
     report.add("no failed units", ok and state in ("running", "degraded"), f"system {state}; {detail}")
 
     # arcade-growfs grew the root into the rest of the disk.
@@ -603,7 +643,7 @@ def run_checks(vm: Vm, report: Report, seed: Seed, root_bytes: int, serve_log: P
     grown = size.isdigit() and int(size) > root_bytes
     report.add("root grown by arcade-growfs", grown and stamp == "stamped", f"{size} bytes, flashed {root_bytes}")
 
-    # arcade-agent: its units, then its first converge (30 s after boot) against the served profile.
+    # arcade-agent: its units, then its first converge (30 s after boot) against the boot partition's profile.
     enabled = vm.ssh("systemctl is-enabled " + " ".join(AGENT_UNITS_ENABLED)).stdout.split()
     report.add("arcade-agent's units enabled", enabled == ["enabled"] * len(AGENT_UNITS_ENABLED),
                " ".join(f"{u}={s}" for u, s in zip(AGENT_UNITS_ENABLED, enabled)))
@@ -616,16 +656,54 @@ def run_checks(vm: Vm, report: Report, seed: Seed, root_bytes: int, serve_log: P
     except ValueError:
         problems = [f"{AGENT_RESULT} is {text!r}"]
     report.add("arcade-agent's first converge", not problems, "; ".join(problems) or text.strip())
-    requests = serve_log.read_text() if serve_log.exists() else ""
-    report.add("the guest fetched the profile", "GET /profile.json 200" in requests, requests.strip()[-200:])
+    profile = vm.ssh(f"cat {PROFILE_PATH}").stdout
+    report.add("the profile read is the one written", profile == seed.files["profile.json"])
     sources = vm.ssh(f"cat {APT_SOURCE}").stdout
     report.add("apt source names the image's release", f"URIs: {release_uri(seed.tag)}" in sources)
+    check_apt(vm, report, seed.tag, sources, deadline)
     # Until a converge succeeds, tty1 says the cabinet is setting itself up (docs/agent.md#the-first-boot-message).
     message = vm.ssh("systemctl is-active arcade-setup-message.service").stdout.strip()
     report.add("setup message still shown", message == "active", message)
 
+    # After the first converge: no service restarted, and nothing is stuck activating, but the allowed.
+    show = vm.ssh("systemctl show -p Id -p NRestarts $(systemctl list-units --type=service --all --plain "
+                  "--no-legend --full | awk '{print $1}')")
+    activating = vm.ssh("systemctl list-units --all --state=activating --plain --no-legend --full")
+    problems, allowed = check_restarts(show.stdout, [line.split()[0] for line in activating.stdout.splitlines()
+                                                     if line.strip()])
+    for name, result in (("systemctl show", show), ("systemctl list-units", activating)):
+        if result.returncode:
+            problems.append(f"{name} exited {result.returncode}: {result.stderr.strip()}")
+    report.add("no service restarted or stuck activating", not problems, "; ".join(problems + allowed))
+
+
+def check_apt(vm: Vm, report: Report, tag: str, sources: str, deadline: float) -> None:
+    """The agent's `apt-get update` failed only because the guest resolves no names: its output is
+    not in the journal (the agent keeps it), so the same update runs again here, on the agent's
+    source alone, with its own lists, and its output is read (docs/image.md#what-it-checks)."""
+    # --no-release-info: without it apt lists only the targets of repositories it has a Release file of.
+    targets = vm.ssh("apt-get indextargets --no-release-info --format '$(CREATED_BY) $(REPO_URI)'")
+    report.add("apt lists the release's index", targets.returncode == 0 and
+               f"Packages {release_uri(tag)}" in targets.stdout.splitlines(),
+               targets.stderr.strip() or f"{len(targets.stdout.splitlines())} targets")
+    keyring = re.search(r"^Signed-By: (/\S+)$", sources, re.MULTILINE)
+    files = [keyring.group(1)] if keyring else []
+    present = vm.ssh("test -s " + " -a -s ".join(shlex.quote(f) for f in [*files, CA_BUNDLE]))
+    report.add("the source's keyring and the CA bundle are there", bool(keyring) and present.returncode == 0,
+               f"Signed-By {keyring.group(1) if keyring else 'missing'}, {CA_BUNDLE}")
+    update = vm.ssh(
+        'd=$(mktemp -d) && chmod 755 "$d" && mkdir -p "$d/lists/partial" "$d/parts" && '
+        f'sudo -n apt-get -o Dir::Etc::SourceList={APT_SOURCE} -o Dir::Etc::SourceParts="$d/parts" '
+        '-o Dir::State::Lists="$d/lists" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= '
+        '-o Acquire::Retries=0 update 2>&1; echo "exit $?"; sudo -n rm -rf "$d"', timeout=remaining(deadline) + 30)
+    problems = check_apt_update(update.stdout)
+    report.add("apt-get update fails only at name resolution", not problems,
+               "; ".join(problems) or update.stdout.strip()[-300:])
+
 
 POSTMORTEM_FILES = ("/var/log/cloud-init.log", "/var/log/cloud-init-output.log", AGENT_RESULT, APT_SOURCE)
+# What a run writes into --out, cleared at its start so nothing in --out is from an earlier run.
+RUN_OUTPUTS = ("serial.log", "qemu.log", "summary.md", "report.json", "guest", "work")
 
 
 def postmortem(disk: Path, root_offset: int, out: Path) -> None:
@@ -646,11 +724,20 @@ def postmortem(disk: Path, root_offset: int, out: Path) -> None:
                        stdout=f, stderr=subprocess.STDOUT)
 
 
+def clear_outputs(out: Path) -> None:
+    for name in RUN_OUTPUTS:
+        path = out / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+
+
 def run(args: argparse.Namespace) -> int:
     started = time.monotonic()
     out = args.out.resolve()
+    clear_outputs(out)
     work = out / "work"
-    shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     cache = (args.cache or out / "cache").resolve()
     report = Report()
@@ -664,22 +751,16 @@ def run(args: argparse.Namespace) -> int:
     seed = Seed(public_key=public_key, password_hash=make_password_hash(), tag=args.tag)
     disk = work / "disk.img"
     root_offset, root_bytes = prepare_disk(args.image.resolve(), disk, seed, work)
-    served = work / "served"
-    served.mkdir()
-    (served / "profile.json").write_text(json.dumps(test_profile(args.tag), indent=2) + "\n")
-    serve_log = out / "http.log"
-    serve_cmd = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), "serve", "--root", str(served),
-                            "--log", str(serve_log)])
     serial = out / "serial.log"
     port = free_port()
-    argv = qemu_argv(accel, guest, disk, serial, port, serve_cmd, cpus=max(2, min(4, os.cpu_count() or 2)))
+    argv = qemu_argv(accel, guest, disk, serial, port, cpus=max(2, min(4, os.cpu_count() or 2)))
     print(shlex.join(argv), flush=True)
     report.timings["disk ready"] = round(time.monotonic() - started, 1)
     vm = Vm(argv, key, port, work)
     booted = time.monotonic()
     deadline = booted + args.deadline
     try:
-        run_checks(vm, report, seed, root_bytes, serve_log, serial, deadline, booted)
+        run_checks(vm, report, seed, root_bytes, serial, deadline, booted)
     except BootTestError as error:
         report.add("boot test finished", False, str(error))
     finally:
@@ -704,36 +785,6 @@ def write_summary(out: Path, report: Report, accel: str, guest: Guest) -> None:
          "checks": [{"name": n, "ok": ok, "detail": d} for n, ok, d in report.checks]}, indent=2) + "\n")
 
 
-# serve: one HTTP exchange --------------------------------------------------------------------------
-
-
-def serve(root: Path, log: Path, stdin: BinaryIO, stdout: BinaryIO) -> None:
-    """Answers one HTTP GET on stdin/stdout from the files directly in `root`, and logs it. QEMU runs
-    it once per connection the guest opens to PROFILE_IP."""
-    head = b""
-    while b"\r\n\r\n" not in head and len(head) < 65536:
-        chunk = stdin.read1(4096) if hasattr(stdin, "read1") else stdin.read(4096)
-        if not chunk:
-            break
-        head += chunk
-    line = head.split(b"\r\n", 1)[0].decode("latin-1")
-    parts = line.split()
-    status, body = 400, b"bad request\n"
-    if len(parts) == 3 and parts[0] == "GET":
-        name = parts[1].lstrip("/")
-        path = root / name
-        if re.fullmatch(r"[A-Za-z0-9._-]+", name) and path.is_file():
-            status, body = 200, path.read_bytes()
-        else:
-            status, body = 404, b"not found\n"
-    reason = {200: "OK", 400: "Bad Request", 404: "Not Found"}[status]
-    stdout.write(f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n"
-                 f"Connection: close\r\n\r\n".encode() + body)
-    stdout.flush()
-    with log.open("a") as f:
-        f.write(f"{' '.join(parts[:2])} {status}\n")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -744,14 +795,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cache", type=Path, help="where the pinned packages are kept (default: <out>/cache)")
     p.add_argument("--accel", choices=("auto", "kvm", "tcg"), default="auto")
     p.add_argument("--deadline", type=float, default=1500, help="seconds from QEMU's start for every wait")
-    p = sub.add_parser("serve")
-    p.add_argument("--root", type=Path, required=True)
-    p.add_argument("--log", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        if args.command == "serve":
-            serve(args.root, args.log, sys.stdin.buffer, sys.stdout.buffer)
-            return 0
         return run(args)
     except (BootTestError, OSError, subprocess.CalledProcessError) as error:
         print(f"boottest.py: {error}", file=sys.stderr)

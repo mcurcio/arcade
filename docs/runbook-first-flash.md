@@ -317,8 +317,8 @@ Nothing below has run on hardware; each is a reason a check above may fail
 
 - **The image has never booted on a Raspberry Pi.** CI boots its root file system in a virtual
   machine under a Debian kernel ([the boot test](image.md#the-boot-test)): cloud-init's seed,
-  the SSH login, `arcade-growfs` and the agent's start are proven there, but not the Pi's firmware,
-  kernel, `config.txt` or Wi-Fi.
+  wired DHCP, the SSH login, `arcade-growfs` and the agent's start are proven there, but not the
+  Pi's firmware, kernel, `config.txt` or Wi-Fi.
 - **The ControlBlock driver on the Pi 5** with the pinned kernel (`1:6.18.65-1+rpt1`,
   [the kernel pin](platform.md#the-kernel-pin)): reports say kernel 6.6 broke it; this build has not
   been tried with the board. Same for the gamepads' names and numbering, and the power switch on
@@ -350,10 +350,13 @@ enabled, `es_systems.cfg` listing the nine required systems, the RetroArch inclu
 passing `systemd-analyze verify`, and the installed agent validating and rendering the example
 profile ([the install check](release.md#the-install-check)); the image's partitions, boot files,
 users and keyring ([the smoke check](image.md#what-the-smoke-check-proves)); the image's first
-boot in a virtual machine: this runbook's `user-data` (login with the key, the password hash,
-sudo), a fixed address from `network-config`, cloud-init done without errors, no failed unit but
-the Pi-only `rpi-eeprom-update`, the root grown, and the agent fetching and validating a profile
-over HTTP ([the boot test](image.md#the-boot-test)); and the published
+boot in a virtual machine with this runbook's defaults: its `user-data` (login with the key, the
+password hash, sudo, the hostname resolving), the shipped `network-config` giving wired DHCP through
+NetworkManager, cloud-init done without errors, no failed unit but the Pi-only `rpi-eeprom-update`
+and no service restarting but the agent, the root grown, and the agent reading and validating
+`profile.json` from the boot partition through the shipped `arcade.conf`, with its apt source well
+formed and its keyring present (apt failing only at name resolution, since the VM has no network;
+no package installed there) ([the boot test](image.md#the-boot-test)); and the published
 repository read back from its release URL as apt reads it ([verifying a release](release.md#verifying-a-release)).
 
 ## What to report back

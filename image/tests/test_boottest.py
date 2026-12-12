@@ -1,5 +1,5 @@
 """The boot test's own logic (image/tests/boot/boottest.py), without QEMU: pins, the initramfs, the
-seed, the HTTP answer and how each check reads what the guest says (docs/image.md#the-boot-test)."""
+seed and how each check reads what the guest says (docs/image.md#the-boot-test)."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ AGENT_RESULT = {
     "agent": "arcade-agent", "changed": ["/etc/apt/sources.list.d/arcade.sources"],
     "errors": [f"apt has no package index for https://github.com/mcurcio/arcade/releases/download/{TAG}/; "
                "did apt-get update fail?"],
-    "frontend": "absent", "profile": "fetched", "profile_url_scheme": "http", "release": TAG, "result": "failed",
+    "frontend": "absent", "profile": "fetched", "profile_url_scheme": "file", "release": TAG, "result": "failed",
     "schema": "bundled", "seconds": 11.2, "warnings": [],
 }
 
@@ -126,14 +126,16 @@ class SeedTest(unittest.TestCase):
                   .replace("ssh-ed25519 AAAA...REPLACE admin@example", "ssh-ed25519 AAAAkey tester@boot-test"))
         self.assertEqual(bt.user_data("ssh-ed25519 AAAAkey tester@boot-test", "$6$salt$hash"), filled)
 
-    def test_network_config_sets_a_fixed_address_by_mac(self) -> None:
-        self.assertIn(f'macaddress: "{bt.GUEST_MAC}"', bt.NETWORK_CONFIG)
-        self.assertIn(f"addresses: [{bt.GUEST_IP}/24]", bt.NETWORK_CONFIG)
-
-    def test_seed_points_the_agent_at_the_served_profile(self) -> None:
+    def test_the_seed_is_what_the_owner_writes_and_the_rest_is_as_shipped(self) -> None:
+        # The runbook's defaults: network-config and arcade.conf stay as the image ships them, and
+        # arcade.conf's default reads profile.json from the boot partition.
         seed = bt.Seed(public_key="k", password_hash="h", tag=TAG)
-        self.assertEqual(seed.files["arcade.conf"], f"profile={bt.PROFILE_URL}\n")
-        self.assertEqual(set(seed.files), {"user-data", "network-config", "arcade.conf"})
+        self.assertEqual(set(seed.files), {"user-data", "profile.json"})
+        self.assertEqual(json.loads(seed.files["profile.json"]), bt.test_profile(TAG))
+        conf = (IMAGE / "boot-templates/arcade.conf").read_text()
+        self.assertIn(f"profile=file://{bt.PROFILE_PATH}\n", conf)
+        network = (IMAGE / "boot-templates/network-config").read_text()
+        self.assertEqual([line for line in network.splitlines() if line.strip() and not line.startswith("#")], [])
 
     def test_the_test_profile_validates_with_the_agents_bundled_schema(self) -> None:
         sys.path.insert(0, str(REPO / "agent"))
@@ -158,13 +160,60 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(bt.check_agent_result({**AGENT_RESULT, "errors": AGENT_RESULT["errors"] * 2}, TAG))
 
     def test_cloud_init(self) -> None:
-        allowed = "Could not find module named cc_netplan_nm_patch (searched [...])"
+        allowed = ("Could not find module named cc_netplan_nm_patch (searched ['cc_netplan_nm_patch', "
+                   "'cloudinit.config.cc_netplan_nm_patch'])")
         problems, seen = bt.check_cloud_init({"status": "done", "errors": [],
                                               "recoverable_errors": {"WARNING": [allowed]}})
         self.assertEqual((problems, len(seen)), ([], 1))
         problems, _ = bt.check_cloud_init({"status": "error", "errors": ["x"],
                                            "recoverable_errors": {"WARNING": ["other"], "ERROR": [allowed]}})
         self.assertEqual(len(problems), 4)
+
+    def test_a_cloud_init_warning_is_allowed_only_whole(self) -> None:
+        allowed = next(iter(bt.ALLOWED_CLOUD_INIT_WARNINGS))
+        for message in (allowed + "; and something else", allowed[:40], "x" + allowed):
+            with self.subTest(message):
+                problems, _ = bt.check_cloud_init({"status": "done", "recoverable_errors": {"WARNING": [message]}})
+                self.assertEqual(len(problems), 1)
+
+    SHOW = ("Id=ssh.service\nNRestarts=0\n\nId=arcade-agent.service\nNRestarts=1\n\n"
+            "Id=NetworkManager.service\nNRestarts=0\n")
+
+    def test_restarts(self) -> None:
+        problems, seen = bt.check_restarts(self.SHOW, ["arcade-agent.service"])
+        self.assertEqual(problems, [])
+        self.assertEqual(len(seen), 2)
+        problems, _ = bt.check_restarts(self.SHOW.replace("ssh.service\nNRestarts=0", "ssh.service\nNRestarts=3"),
+                                        ["cloud-final.service"])
+        self.assertEqual(problems, ["ssh.service restarted 3 times", "cloud-final.service is stuck activating"])
+        self.assertTrue(bt.check_restarts("", [])[0])  # systemctl printed nothing: nothing was checked
+
+    # The guest's `apt-get update` of the agent's source, as boot test runs saw it.
+    APT_RESOLVE = (
+        f"Err:1 https://github.com/mcurcio/arcade/releases/download/{TAG} ./ InRelease\n"
+        "  Temporary failure resolving 'github.com'\n"
+        "Reading package lists...\n"
+        f"W: Failed to fetch https://github.com/mcurcio/arcade/releases/download/{TAG}/./InRelease  "
+        "Temporary failure resolving 'github.com'\n"
+        "W: Some index files failed to download. They have been ignored, or old ones used instead.\n"
+        "exit 0\n"
+    )
+
+    def test_apt_may_fail_only_at_name_resolution(self) -> None:
+        self.assertEqual(bt.check_apt_update(self.APT_RESOLVE), [])
+        uri = f"https://github.com/mcurcio/arcade/releases/download/{TAG}/./InRelease"
+        for output in (
+            "exit 0\n",
+            f"W: Failed to fetch {uri}  Certificate verification failed: The certificate is NOT trusted.\n",
+            self.APT_RESOLVE + "W: GPG error: x: The following signatures couldn't be verified because the public "
+            "key is not available: NO_PUBKEY 0123456789ABCDEF\n",
+            self.APT_RESOLVE + "E: The repository 'x ./ Release' is not signed.\n",
+            self.APT_RESOLVE + "E: Conflicting values set for option Signed-By regarding source x\n",
+            self.APT_RESOLVE + "E: Malformed entry 3 in sources file /etc/apt/sources.list.d/arcade.sources\n",
+            self.APT_RESOLVE + f"W: Failed to fetch {uri}  404  Not Found\n",
+        ):
+            with self.subTest(output):
+                self.assertTrue(bt.check_apt_update(output))
 
     def test_failed_units(self) -> None:
         ok, detail = bt.check_failed_units(["rpi-eeprom-update.service"])
@@ -176,42 +225,32 @@ class ChecksTest(unittest.TestCase):
         self.assertIn("did not", bt.check_failed_units([])[1])
 
     def test_every_allowance_has_a_reason(self) -> None:
-        for reason in [*bt.ALLOWED_FAILED_UNITS.values(), *bt.ALLOWED_CLOUD_INIT_WARNINGS.values()]:
+        for reason in [*bt.ALLOWED_FAILED_UNITS.values(), *bt.ALLOWED_CLOUD_INIT_WARNINGS.values(),
+                       *bt.ALLOWED_RESTARTING.values()]:
             self.assertGreater(len(reason), 30)
 
 
-class ServeTest(unittest.TestCase):
-    def exchange(self, request: bytes) -> tuple[bytes, str]:
+class OutputsTest(unittest.TestCase):
+    def test_a_run_starts_from_an_empty_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root, log = Path(tmp) / "served", Path(tmp) / "http.log"
-            root.mkdir()
-            (root / "profile.json").write_text('{"release": "v0.1.0"}\n')
-            (Path(tmp) / "secret").write_text("x")
-            out = io.BytesIO()
-            bt.serve(root, log, io.BytesIO(request), out)
-            return out.getvalue(), log.read_text()
-
-    def test_get(self) -> None:
-        body, log = self.exchange(b"GET /profile.json HTTP/1.1\r\nHost: 10.0.2.100\r\n\r\n")
-        self.assertTrue(body.startswith(b"HTTP/1.1 200 OK\r\n"))
-        self.assertTrue(body.endswith(b'{"release": "v0.1.0"}\n'))
-        self.assertEqual(log, "GET /profile.json 200\n")
-
-    def test_only_files_in_the_root(self) -> None:
-        self.assertIn(b" 404 ", self.exchange(b"GET /../secret HTTP/1.1\r\n\r\n")[0])
-        self.assertIn(b" 400 ", self.exchange(b"POST /profile.json HTTP/1.1\r\n\r\n")[0])
+            out = Path(tmp)
+            for name in ("serial.log", "summary.md", "report.json", "guest/journal.txt", "work/disk.img"):
+                (out / name).parent.mkdir(exist_ok=True)
+                (out / name).write_text("from an earlier run")
+            (out / "cache").mkdir()
+            bt.clear_outputs(out)
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["cache"])
 
 
 class QemuTest(unittest.TestCase):
     def test_argv(self) -> None:
         guest = bt.Guest(kernel=Path("/k"), initrd=Path("/i"), kver="6.12")
-        argv = bt.qemu_argv("tcg", guest, Path("/d.img"), Path("/s.log"), 2222, "serve --x a,b", cpus=4)
+        argv = bt.qemu_argv("tcg", guest, Path("/d.img"), Path("/s.log"), 2222, cpus=4)
         netdev = argv[argv.index("-netdev") + 1]
-        self.assertIn("restrict=on", netdev)
-        self.assertIn(f"hostfwd=tcp:127.0.0.1:2222-{bt.GUEST_IP}:22", netdev)
-        self.assertTrue(netdev.endswith("cmd:serve --x a,,b"))
+        # QEMU's DHCP gives its first client 10.0.2.15; restrict=on leaves the guest only the SSH forward.
+        self.assertEqual(netdev, "user,id=net,restrict=on,hostfwd=tcp:127.0.0.1:2222-10.0.2.15:22")
         self.assertIn("max,pauth-impdef=on", argv)
-        self.assertIn("host", bt.qemu_argv("kvm", guest, Path("/d"), Path("/s"), 1, "c", cpus=2))
+        self.assertIn("host", bt.qemu_argv("kvm", guest, Path("/d"), Path("/s"), 1, cpus=2))
 
     def test_kvm_only_where_it_can_run_the_guest(self) -> None:
         self.assertIn(bt.pick_accel("auto"), ("kvm", "tcg"))

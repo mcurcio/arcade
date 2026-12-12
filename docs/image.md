@@ -251,19 +251,19 @@ QEMU runs with KVM where the host is arm64 and offers `/dev/kvm`, else emulating
 the summary says which. A boot under emulation takes about three minutes on four cores.
 
 The disk is a copy of the image, decompressed and grown to 4 GiB, as a card bigger than the image
-is. Before the boot the test writes onto its boot partition, with mtools, what an owner writes:
+is. Before the boot the test writes onto its boot partition, with mtools, what
+[the runbook](runbook-first-flash.md#2-flash-the-card) has an owner write, and leaves the rest as
+shipped (`network-config` with nothing set, `arcade.conf` reading `file:///boot/firmware/profile.json`):
 
 - `user-data`: [the runbook's](runbook-first-flash.md#user-data-the-admin-login), filled in with a
   user `tester`, a hostname, an `openssl passwd -6` hash of a random password and a fresh ed25519
   key, all made for the run and thrown away after it;
-- `network-config`: a fixed address (`10.0.2.20/24`) for the interface with the VM's MAC address,
-  which DHCP never hands out, so reaching it proves the file was applied; no name server;
-- `arcade.conf`: `profile=http://10.0.2.100/profile.json`.
+- `profile.json`: a minimal valid profile (one system, a generic share) naming the image's own
+  release.
 
-The VM's network is QEMU's user-mode network with `restrict=on`: the guest reaches nothing outside
-but two forwards, SSH from the host to `10.0.2.20`, and HTTP from the guest to `10.0.2.100`, which
-`boottest.py serve` answers on the host with a minimal valid profile (one system, a generic share)
-naming the image's own release, and logs each request.
+The VM's network is QEMU's user-mode network with `restrict=on`. Its DHCP server hands the guest
+`10.0.2.15` and names a name server that `restrict=on` leaves unanswered; the guest reaches nothing
+outside but one forward, SSH from the host to `10.0.2.15`.
 
 ### What it checks
 
@@ -273,35 +273,45 @@ failed login is a seed that was not applied:
 
 | Check | How |
 |---|---|
-| The login | SSH as `tester` with the generated key, to the fixed address; `id`, the hostname, passwordless `sudo`, and `/etc/shadow`'s hash equal to the generated one |
-| The network | `ip addr` holds `10.0.2.20/24` |
+| The login | SSH as `tester` with the generated key, to the address DHCP gave; `id`, the hostname (which `/etc/hosts` resolves), passwordless `sudo`, and `/etc/shadow`'s hash equal to the generated one |
+| The network | `ip addr` holds `10.0.2.15/24`, and NetworkManager's active wired connection is cloud-init's, rendered through netplan (`/run/NetworkManager/system-connections/netplan-*`) |
 | cloud-init | `cloud-init status --wait`, then `status: done` with no errors and no recoverable errors but the allowed ones below; seeded from `/boot/firmware`; the frontend user still `arcade`, uid 1000, home `/home/arcade` |
-| systemd | `systemctl is-system-running --wait`, and no failed unit but the allowed ones below |
+| systemd | `systemctl is-system-running --wait`, and no failed unit but the allowed ones below; once the agent has run, no service restarted (`NRestarts`) and no unit stuck activating, but the allowed ones below |
 | `arcade-growfs` | the root file system bigger than the flashed partition, and its stamp written |
-| `arcade-agent` | both timers, the repair and the message units enabled; the boot timer's run ends with `/var/lib/arcade-agent/last-result.json`: the profile `fetched` over `http`, validated by the `bundled` schema, the release the image's own, the apt source written for that release, and exactly one error, apt having no package index for it; the host's log shows the profile's `GET`; the setup message still on tty1 |
+| `arcade-agent` | both timers, the repair and the message units enabled; the boot timer's run ends with `/var/lib/arcade-agent/last-result.json`: the profile `fetched` from a `file` URL (the one written), validated by the `bundled` schema, the release the image's own, the apt source written for that release, and exactly one error, apt having no package index for it; the setup message still on tty1 |
+| apt | `apt-get indextargets` lists the release's `Packages` index; the source's `Signed-By` keyring and `/etc/ssl/certs/ca-certificates.crt` are there; and `apt-get update` of the agent's source alone fails only at resolving `github.com`, never at a certificate, a signature or key (`NO_PUBKEY`, not signed, `Signed-By`) or the source's syntax |
 
 The agent's run stops at apt by design: the release's repository is a GitHub release download URL
 that the agent builds from the profile's tag ([packages](agent.md#packages)), the guest has no route
-to it, and a preview's or an unpublished release's tag has no repository there anyway. So the test
-proves the agent's start, its fetch and validation of the profile and its first apt step, not an
-install; installing a release is [the install check](release.md#the-install-check)'s.
+to it, and a preview's or an unpublished release's tag has no repository there anyway. The agent
+keeps apt's output to itself (it is not in the journal), so the test runs the same `apt-get update`
+again, on the agent's source alone, and reads why it failed: name resolution is the only failure
+allowed. So the test proves the agent's start, its read and validation of the profile, and that its
+apt source is well formed and signed by a keyring that is there; it does not prove an install. That
+is a known limit: no package is fetched, verified against the key or installed in the VM;
+installing a release is [the install check](release.md#the-install-check)'s.
 
-Allowed, each because the VM is not a cabinet (`ALLOWED_FAILED_UNITS` and
-`ALLOWED_CLOUD_INIT_WARNINGS` in `boottest.py`; the summary names each one seen, and an allowed
-unit that no longer fails):
+Allowed, each because the VM is not a cabinet (`ALLOWED_FAILED_UNITS`, `ALLOWED_RESTARTING` and
+`ALLOWED_CLOUD_INIT_WARNINGS` in `boottest.py`, matched exactly; the summary names each one seen,
+and an allowed unit that no longer fails):
 
 - `rpi-eeprom-update.service` fails: it reads the Raspberry Pi 5's bootloader EEPROM, which `virt`
   does not have.
-- cloud-init warns `Could not find module named cc_netplan_nm_patch`: Raspberry Pi's `cloud.cfg`
-  lists the module, and Raspberry Pi's cloud-init package does not ship it; a cabinet skips it too.
+- `arcade-agent.service` restarts and is activating (`auto-restart`): its converge fails at apt in
+  the VM, by design, and `Restart=on-failure` tries it again ([the units](agent.md#the-units)).
+- cloud-init warns `Could not find module named cc_netplan_nm_patch (searched [...])`, the whole
+  message: Raspberry Pi's `cloud.cfg` lists the module, and Raspberry Pi's cloud-init package does
+  not ship it; a cabinet skips it too.
 
 What it proves: that the image's root file system boots to a running system; cloud-init applies a
-NoCloud seed from the boot partition (user, password hash, SSH key, hostname, a fixed address
-rendered by NetworkManager); the SSH server makes host keys and lets the user in; `arcade-growfs`
-grows the root; the agent's units start it after boot and it reads `arcade.conf`, fetches and
-validates the profile and writes the release's apt source. What it does not prove: the Raspberry Pi
+NoCloud seed from the boot partition (user, password hash, SSH key, hostname) and, with the shipped
+`network-config`, its fallback wired DHCP, rendered by NetworkManager; the SSH server makes host
+keys and lets the user in; `arcade-growfs` grows the root; the agent's units start it after boot
+and it reads the shipped `arcade.conf`, reads and validates the profile from the boot partition and
+writes a well-formed, signed apt source for the release. What it does not prove: the Raspberry Pi
 firmware, `config.txt`, the Pi kernel and its initramfs, device trees, the ControlBlock's SPI, Wi-Fi,
-the console on HDMI, an install from the repository, or anything after the agent's apt step.
+the console on HDMI, Wi-Fi or a `network-config` that sets something, an install from the
+repository, or anything after the agent's apt step.
 
 On a failure the job uploads `boot-test-<flavor>-<attempt>`: the serial console (`serial.log`),
 QEMU's output, the report and summary, and `guest/`: cloud-init's logs, the agent's result and the
