@@ -214,7 +214,9 @@ class PlanTest(unittest.TestCase):
 
     def test_a_new_image_is_booted_and_another_images_proof_is_no_proof(self) -> None:
         entries = [e for e in self.warm_entries() if not e[0].startswith("image-preview-")]
-        self.assertEqual(self.run_plan(entries)["image_boot"], "run")
+        out = self.run_plan(entries)
+        self.assertEqual(out["image_boot"], "run")
+        self.assertIn("image boot test: image built in this run", json.loads(out["summary"]))
         newer = f"{plan_mod.image_preview(entries[0][0], TAG)}-2-1"
         out = self.run_plan(entries + [(newer, MAIN)])
         self.assertEqual((out["image"], out["image_key"], out["image_boot"]), ("hit", newer, "run"))

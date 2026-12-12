@@ -291,7 +291,11 @@ def plan(
     reasons.append(f"image: from cache key `{image}`" if image else "image: built")
     # The boot test of that image: a proof skips it only for the exact image entry it booted; an image
     # built in this run has no proof yet (docs/image.md#the-boot-test).
-    boot = proven("image boot test", proof_image_boot(image, root)) if image else ""
+    if image:
+        boot = proven("image boot test", proof_image_boot(image, root))
+    else:
+        boot = ""
+        reasons.append("image boot test: image built in this run")
     out["image_boot"] = "hit" if boot else "run"
     out["summary"] = json.dumps(reasons)
     return out
