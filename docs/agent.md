@@ -333,6 +333,10 @@ new file takes its directory's owner; a changed file keeps its owner and mode.
 While `/var/lib/arcade-agent/profile.json` does not exist (the card has never converged),
 `arcade-setup-message.service` shows on tty1 that the cabinet is setting itself up and how to follow
 along over SSH (`journalctl -fu arcade-agent`), redrawn every 5 s in case a getty clears the screen.
+The script opens tty1 afresh for every redraw rather than taking it as the unit's standard output:
+`getty@tty1` starts beside it and hangs the terminal up, after which a descriptor opened earlier
+fails to write, and the unit failed on its first redraw ([the boot test](image.md#the-boot-test)
+found it). A redraw that cannot write is skipped.
 It stops when the first converge succeeds and is skipped on every later boot.
 
 ## The Debian package
