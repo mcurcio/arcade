@@ -295,7 +295,28 @@ def cloud_distro(text: str) -> str | None:
     return None
 
 
-def check_boot(boot: Path, version: Version) -> list[str]:
+def disk_id(sfdisk: dict) -> str:
+    """The MBR disk identifier as PARTUUIDs spell it (eight lowercase hex digits), or ''."""
+    raw = str(sfdisk.get("partitiontable", {}).get("id", ""))
+    return f"{int(raw, 16):08x}" if re.fullmatch(r"0x[0-9a-fA-F]{1,8}", raw) else ""
+
+
+def check_cmdline(text: str, sfdisk: dict) -> list[str]:
+    """The kernel command line finds the root partition of this very image and boots its init."""
+    problems = []
+    words = text.split()
+    roots = [w[len("root="):] for w in words if w.startswith("root=")]
+    expected = f"PARTUUID={disk_id(sfdisk)}-02"
+    if roots != [expected]:
+        problems.append(f"cmdline.txt has root={roots}, expected exactly {expected} (the image's disk id)")
+    if "rootwait" not in words:
+        problems.append("cmdline.txt has no rootwait")
+    if any(w.startswith("init=") for w in words):
+        problems.append("cmdline.txt sets init=")
+    return problems
+
+
+def check_boot(boot: Path, version: Version, sfdisk: dict | None = None) -> list[str]:
     problems = []
 
     def read(name: str) -> str | None:
@@ -308,6 +329,9 @@ def check_boot(boot: Path, version: Version) -> list[str]:
     for name in ("kernel_2712.img", "bcm2712-rpi-5-b.dtb", "cmdline.txt"):
         if not (boot / name).is_file():
             problems.append(f"boot partition has no {name}")
+    cmdline = boot / "cmdline.txt"
+    if cmdline.is_file() and sfdisk is not None:
+        problems += check_cmdline(cmdline.read_text(encoding="utf-8", errors="replace"), sfdisk)
     config = read("config.txt")
     if config is not None and not config_txt_includes(config, "arcade.txt"):
         problems.append("config.txt does not include arcade.txt for every board")
@@ -371,6 +395,15 @@ def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
     for package in REQUIRED_PACKAGES:
         if package not in installed:
             problems.append(f"{package} is not installed")
+    # The Raspberry Pi kernel's modules, with the index udev and modprobe read.
+    kernels = sorted(name[len("linux-image-"):] for name in installed
+                     if re.fullmatch(r"linux-image-[0-9][^ ]*-rpi-2712", name))
+    if not kernels:
+        problems.append("no linux-image-<version>-rpi-2712 kernel package is installed")
+    for kver in kernels:
+        dep = root / "usr/lib/modules" / kver / "modules.dep"
+        if not dep.is_file() or not dep.stat().st_size:
+            problems.append(f"/usr/lib/modules/{kver}/modules.dep is missing or empty")
     agent = installed.get("arcade-agent")
     if agent is None:
         problems.append("arcade-agent is not installed")
@@ -458,7 +491,7 @@ def check_root(root: Path, keyring: bytes, version: Version) -> list[str]:
 def check_image(
     boot: Path, root: Path, sfdisk: dict, keyring: bytes, version: Version, fingerprint: str | None = None
 ) -> list[str]:
-    problems = check_partitions(sfdisk) + check_boot(boot, version) + check_root(root, keyring, version)
+    problems = check_partitions(sfdisk) + check_boot(boot, version, sfdisk) + check_root(root, keyring, version)
     return problems + (check_trust(root, keyring, fingerprint) if fingerprint else [])
 
 

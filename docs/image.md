@@ -186,14 +186,16 @@ fails naming every rule the image breaks:
 
 - an MBR table with two partitions: 1 FAT32 (type `c`) and bootable, 2 Linux (`83`);
 - the boot partition holds the Raspberry Pi 5 kernel (`kernel_2712.img`), its device tree and
-  `cmdline.txt`; `config.txt` includes `arcade.txt` for every board; `arcade.txt` is empty;
+  `cmdline.txt`, whose one `root=` is `PARTUUID=<the MBR's disk id>-02`, with `rootwait` and no
+  `init=`; `config.txt` includes `arcade.txt` for every board; `arcade.txt` is empty;
   `arcade.conf` is exactly the default line; `user-data` starts with `#cloud-config` and, like
   `network-config`, sets nothing; there is no `profile.json`; `profile.json.example` names the
   image's own release;
 - installed: `cloud-init`, `rpi-cloud-init-mods`, `cloud-guest-utils`, `openssh-server`,
   `nfs-common`, `network-manager`, `sudo`, `python3`, `linux-image-rpi-2712`, `raspi-firmware`, and
   `arcade-agent` at exactly the release's Debian version
-  ([release tags and package versions](profile.md#release-tags-and-package-versions));
+  ([release tags and package versions](profile.md#release-tags-and-package-versions)); each
+  installed `linux-image-<version>-rpi-2712` has a non-empty `modules.dep`;
 - cloud-init's datasource is `[ NoCloud, None ]` seeded from `file:///boot/firmware`, arcade's
   `cloud.cfg.d` file sets the Debian distro class and no file after it sets another, it is not
   disabled and its units are enabled; NetworkManager, the SSH server and `arcade-growfs` are enabled;
