@@ -4,8 +4,9 @@
 # X-Env-Layer-Desc: What makes the OS arcade's L0 (docs/image.md#what-is-in-the-image):
 #  arcade-agent from this run's debs-agent artifact, the release repository's
 #  public key, the boot partition's defaults (arcade.conf, an empty arcade.txt
-#  that config.txt includes, the cloud-init seed templates), the first-boot root
-#  expansion, and the frontend user's sudo grant taken back.
+#  that config.txt includes, the cloud-init seed templates), cloud-init's Debian
+#  distro class, the first-boot root expansion, and the frontend user's sudo
+#  grant taken back.
 # X-Env-Layer-Version: 1.0.0
 # X-Env-Layer-Requires: arcade-os,device-user-admin,openssh-server
 #
@@ -52,6 +53,8 @@ mmdebstrap:
         "$1/boot/firmware/profile.json.example"
       grep -q "\"release\": \"v${IGconf_artefact_version}\"" "$1/boot/firmware/profile.json.example"
       : > "$1/boot/firmware/arcade.txt"
+      # cloud-init creates the admin, and leaves the frontend user alone (docs/image.md#first-boot).
+      install -D -m 0644 "$src/files/90_arcade.cfg" "$1/etc/cloud/cloud.cfg.d/90_arcade.cfg"
       # First-boot root expansion (docs/image.md#first-boot).
       install -D -m 0755 "$src/files/arcade-growfs.sh" "$1/usr/local/sbin/arcade-growfs"
       install -D -m 0644 "$src/files/arcade-growfs.service" "$1/etc/systemd/system/arcade-growfs.service"

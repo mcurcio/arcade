@@ -36,6 +36,9 @@ ARCH = "arm64"  # every job that saves an entry runs on ubuntu-24.04-arm
 MAIN = "refs/heads/main"
 IMAGE_RUNNER = "ubuntu-24.04-arm"
 PREVIEW_XZ = "-T0 -1"
+# The boot test is test code: its key counts it by itself, caches aside (docs/image.md#the-boot-test).
+BOOT_TEST = "image/tests/boot"
+CACHES = re.compile(r"(^|/)__pycache__(/|$)|\.pyc$")
 
 
 def _pins():
@@ -61,8 +64,10 @@ def h(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
 
 
-def digest(*paths: str, root: Path = ROOT) -> dict[str, str]:
-    """Path to SHA-256 of every file under `paths` (files or folders), tests and caches excluded."""
+def digest(*paths: str, root: Path = ROOT, skip: re.Pattern[str] | None = None) -> dict[str, str]:
+    """Path to SHA-256 of every file under `paths` (files or folders), tests and caches excluded (or
+    what `skip` matches instead)."""
+    skip = skip or PINS.NOT_INPUTS
     out = {}
     for rel in paths:
         base = root / rel
@@ -71,7 +76,7 @@ def digest(*paths: str, root: Path = ROOT) -> dict[str, str]:
             raise PlanError(f"{rel} holds no file")
         for path in files:
             name = path.relative_to(root).as_posix()
-            if not PINS.NOT_INPUTS.search(name):
+            if not skip.search(name):
                 out[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     return out
 
@@ -149,6 +154,12 @@ def image_preview(agent_entry: str, tag: str, root: Path = ROOT) -> str:
     material = [agent_entry, tag, digest("image", "schema/profile.schema.json", root=root), IMAGE_RUNNER,
                 PREVIEW_XZ, workflow("image", root), plan_hash(root)]
     return f"image-preview-v1-{h(material)}"
+
+
+def proof_image_boot(image_entry: str, root: Path = ROOT) -> str:
+    material = [image_entry, digest(BOOT_TEST, root=root, skip=CACHES), IMAGE_RUNNER, workflow("image", root),
+                plan_hash(root)]
+    return f"proof-v1-image-boot-{h(material)}"
 
 
 # Lookups -------------------------------------------------------------------------------------------
@@ -278,6 +289,10 @@ def plan(
     out["image"] = "hit" if image else "run"
     out["image_trust"] = "run" if preview else "skip"
     reasons.append(f"image: from cache key `{image}`" if image else "image: built")
+    # The boot test of that image: a proof skips it only for the exact image entry it booted; an image
+    # built in this run has no proof yet (docs/image.md#the-boot-test).
+    boot = proven("image boot test", proof_image_boot(image, root)) if image else ""
+    out["image_boot"] = "hit" if boot else "run"
     out["summary"] = json.dumps(reasons)
     return out
 
@@ -293,7 +308,8 @@ def output_lines(values: dict[str, str]) -> str:
 
 def summary(values: dict[str, str], prefix: str = "") -> str:
     rows = [f"| {prefix}{stage} | {values[stage]} |" for stage in
-            ("agent", "platform", "platform_install", "build", "collect", "install_test", "repo", "repo_checks", "image")]
+            ("agent", "platform", "platform_install", "build", "collect", "install_test", "repo", "repo_checks", "image",
+             "image_boot")]
     reasons = "\n".join(f"- {r}" for r in json.loads(values["summary"]))
     return "| Stage | Plan |\n|---|---|\n" + "\n".join(rows) + "\n\n" + reasons + "\n"
 
@@ -323,7 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("index")
     p = sub.add_parser("key")
     p.add_argument("name", choices=("tools", "agent", "platform", "set", "index", "proof-platform-install",
-                                    "proof-emulators-install", "proof-repo", "image-preview"))
+                                    "proof-emulators-install", "proof-repo", "image-preview",
+                                    "proof-image-boot"))
     p.add_argument("--entry", action="append", default=[], help="an exact entry key the key names, in order")
     p.add_argument("--tag", default="")
     p.add_argument("--id", default="")
@@ -346,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
                             index_modules=modules, old_set=args.old_set)
                 values.update({f"warm_{k}": v for k, v in warm.items() if k in
                                ("agent_prefix", "agent_key", "platform_prefix", "platform_key", "platform_install",
-                                "repo_checks", "image_key", "image")})
+                                "repo_checks", "image_key", "image", "image_boot")})
             sys.stdout.write(output_lines(values))
             print(summary(values), file=sys.stderr)
         elif args.command == "index":
@@ -376,6 +393,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(proof_emulators_install(e[0]))
             elif name == "proof-repo":
                 print(proof_repo(e[0], e[1], e[2], args.debian))
+            elif name == "proof-image-boot":
+                print(proof_image_boot(e[0]))
             else:
                 print(image_preview(e[0], args.tag))
         elif args.command == "lookup":

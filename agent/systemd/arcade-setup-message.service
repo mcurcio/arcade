@@ -9,9 +9,10 @@ After=systemd-user-sessions.service
 
 [Service]
 Type=simple
-ExecStart=/usr/lib/arcade-agent/setup-message.sh /var/lib/arcade-agent/profile.json
-StandardOutput=tty
-TTYPath=/dev/tty1
+# The script opens the terminal itself for every redraw, not through StandardOutput=tty: the getty
+# that starts on tty1 beside it hangs the terminal up, and a descriptor opened before that can no
+# longer write (docs/agent.md#the-first-boot-message).
+ExecStart=/usr/lib/arcade-agent/setup-message.sh /var/lib/arcade-agent/profile.json /dev/tty1
 
 [Install]
 WantedBy=multi-user.target

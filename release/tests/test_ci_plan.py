@@ -124,6 +124,28 @@ class KeysTest(unittest.TestCase):
         self.assertNotEqual(r, plan_mod.proof_repo("a", "p", "s2", DEBIAN))
         self.assertNotEqual(r, plan_mod.proof_repo("a", "p", "s", "1.0.0"))
         self.assertNotEqual(plan_mod.image_preview("a", TAG), plan_mod.image_preview("b", TAG))
+        b = plan_mod.proof_image_boot("image-preview-v1-x-1-1")
+        self.assertTrue(b.startswith("proof-v1-image-boot-"))
+        self.assertNotEqual(b, plan_mod.proof_image_boot("image-preview-v1-x-2-1"))
+
+    def test_the_boot_test_changes_its_proof_and_not_the_image(self) -> None:
+        # The boot test lives under image/tests, which no image key counts; its own proof counts it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("release/ci-plan.py", ".github/workflows/image.yml", "schema/profile.schema.json",
+                        "image/build.sh", "image/tests/boot/boottest.py", "image/tests/boot/pins.json"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_bytes((ROOT / rel).read_bytes())
+            boot, image = plan_mod.proof_image_boot("e", root), plan_mod.image_preview("a", TAG, root)
+            with (root / "image/tests/boot/pins.json").open("a") as f:
+                f.write("\n")
+            (root / "image/tests/boot/__pycache__").mkdir()
+            (root / "image/tests/boot/__pycache__/boottest.cpython-313.pyc").write_bytes(b"cache")
+            self.assertNotEqual(plan_mod.proof_image_boot("e", root), boot)
+            self.assertEqual(plan_mod.image_preview("a", TAG, root), image)
+            pins = plan_mod.proof_image_boot("e", root)
+            (root / "image/tests/boot/__pycache__/boottest.cpython-313.pyc").write_bytes(b"other")
+            self.assertEqual(plan_mod.proof_image_boot("e", root), pins)
 
     def test_a_workflow_or_the_plan_changes_its_proof(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,7 +180,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual((out["collect"], out["install_test"], out["repo"], out["repo_checks"], out["image"]),
                          ("run", "run", "run", "run", "run"))
         self.assertEqual(len(json.loads(out["misses"])), len(self.modules))
-        self.assertEqual(out["image_trust"], "run")
+        self.assertEqual((out["image_trust"], out["image_boot"]), ("run", "run"))
 
     def warm_entries(self):
         agent = f"{plan_mod.agent_prefix(TAG, ID)}-1-1"
@@ -170,12 +192,14 @@ class PlanTest(unittest.TestCase):
             (f"{plan_mod.proof_emulators_install(set_key)}-1-1", MAIN),
             (f"{plan_mod.proof_repo(agent, platform, set_key, DEBIAN)}-1-1", MAIN),
             (f"{plan_mod.image_preview(agent, TAG)}-1-1", MAIN),
+            (f"{plan_mod.proof_image_boot(plan_mod.image_preview(agent, TAG) + '-1-1')}-1-1", MAIN),
             (f"{plan_mod.tools_prefix()}-1-1", MAIN),
         ]
 
     def test_an_unchanged_preview_is_proven(self) -> None:
         out = self.run_plan(self.warm_entries())
-        for stage in ("agent", "platform", "platform_install", "build", "collect", "install_test", "repo_checks", "image"):
+        for stage in ("agent", "platform", "platform_install", "build", "collect", "install_test", "repo_checks", "image",
+                      "image_boot"):
             self.assertEqual(out[stage], "hit", stage)
         self.assertEqual(out["repo"], "run")  # a preview signs with its own run's key
         self.assertEqual(out["misses"], "[]")
@@ -185,12 +209,19 @@ class PlanTest(unittest.TestCase):
     def test_force_re_earns_every_proof_and_keeps_the_entries(self) -> None:
         out = self.run_plan(self.warm_entries(), force=True)
         self.assertEqual((out["agent"], out["collect"]), ("hit", "hit"))
-        for stage in ("platform", "platform_install", "install_test", "repo_checks", "image"):
+        for stage in ("platform", "platform_install", "install_test", "repo_checks", "image", "image_boot"):
             self.assertEqual(out[stage], "run", stage)
+
+    def test_a_new_image_is_booted_and_another_images_proof_is_no_proof(self) -> None:
+        entries = [e for e in self.warm_entries() if not e[0].startswith("image-preview-")]
+        self.assertEqual(self.run_plan(entries)["image_boot"], "run")
+        newer = f"{plan_mod.image_preview(entries[0][0], TAG)}-2-1"
+        out = self.run_plan(entries + [(newer, MAIN)])
+        self.assertEqual((out["image"], out["image_key"], out["image_boot"]), ("hit", newer, "run"))
 
     def test_a_release_reads_no_proof_and_builds_its_own_packages(self) -> None:
         out = plan_mod.plan(lookup(FakeAPI(self.warm_entries()), [MAIN]), "release", "v1.0.0", ID, "1.0.0")
-        for stage in ("agent", "platform", "platform_install", "install_test", "repo_checks", "image"):
+        for stage in ("agent", "platform", "platform_install", "install_test", "repo_checks", "image", "image_boot"):
             self.assertEqual(out[stage], "run", stage)
         self.assertEqual((out["agent_prefix"], out["agent_key"], out["image_trust"]), ("", "", "skip"))
         # Content-addressed emulator outputs are still reused.

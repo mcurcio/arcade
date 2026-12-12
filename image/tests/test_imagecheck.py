@@ -81,6 +81,8 @@ def make_root(root: Path) -> None:
         "etc/cloud/cloud.cfg.d/99_raspberry-pi.cfg",
         "datasource_list: [ NoCloud, None ]\ndatasource:\n  NoCloud:\n    seedfrom: file:///boot/firmware\n",
     )
+    # The file the arcade-base layer installs, as it is.
+    write(root, ic.ARCADE_CLOUD_CFG, (REPO / "image/files/90_arcade.cfg").read_text())
     wants = root / "etc/systemd/system/multi-user.target.wants"
     wants.mkdir(parents=True)
     for unit in ("cloud-init.target", "NetworkManager.service", "ssh.service", "arcade-growfs.service"):
@@ -284,6 +286,12 @@ class ImageCheckTest(unittest.TestCase):
         self.assertProblem("file:///boot/firmware")
         write(self.root, "etc/cloud/cloud-init.disabled")
         self.assertProblem("cloud-init is disabled")
+
+    def test_cloud_init_distro(self) -> None:
+        write(self.root, ic.ARCADE_CLOUD_CFG, "system_info:\n  distro: raspberry-pi-os\n")
+        self.assertProblem("does not set cloud-init's distro to debian")
+        (self.root / ic.ARCADE_CLOUD_CFG).unlink()
+        self.assertProblem("does not set cloud-init's distro to debian")
 
     def test_password_set(self) -> None:
         write(self.root, "etc/shadow", "root:*:1::::::\narcade:$6$salt$hash:1::::::\nfree::1::::::\n")
