@@ -45,10 +45,13 @@ jobs:
       - name: kernel pin
         if: ${{ !cancelled() }}
         run: python3 -I packages/arcade-controlblock/check-kernel-pin.py
-      # Every tracked shell script, whichever part owns it.
+      # Every tracked shell script, whichever part owns it: each *.sh, and each other file whose first
+      # line is a sh or bash shebang (maintainer scripts, the boot test's initramfs init).
       - name: shellcheck
         if: ${{ !cancelled() }}
-        run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck --external-sources
+        run: |
+          git ls-files -z | xargs -0 awk 'FNR == 1 { if (FILENAME ~ /\.sh$/ || /^#! *(\/usr)?\/bin\/(env +)?(ba|da)?sh( |$)/) print FILENAME; nextfile }' \
+            | xargs -d '\n' --no-run-if-empty shellcheck --external-sources
 
   unit:
     # Each part adds one step: its name, and the command that runs its unit tests from the repository

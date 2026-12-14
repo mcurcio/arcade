@@ -41,9 +41,10 @@ covers is skipped ([caches and proofs](#caches-and-proofs);
 | `repo` | `plan`, `agent`, `platform`, `emulators` | `repo.yml` | always | Checks every emulator version a release published against the released bytes ([emulators](emulators.md#from-a-published-release)); [assembles](#the-apt-repository) every package, [signs](#signing) and verifies it; has apt read it over HTTP and [installs it as a cabinet does](#the-install-check), unless a preview's proof covers exactly these packages; uploads `apt-pubkey` (a preview: `apt-pubkey-preview`) and, for a release, `apt-repo` |
 | `image` | `plan`, `agent` | `image.yml` | a release; a preview no entry holds | Builds and smoke-checks the base image: a release with the committed stable key (uploads `image`), a preview with a placeholder key, saved as a cache entry ([image](image.md#ci)) |
 | `image-trust` | `plan`, `image`, `repo` | `image.yml` | a preview | Writes the run's key into the cached preview image and smoke-checks it again, so the image trusts exactly its own run's key |
-| `publish` | `plan`, `checks`, `repo`, `image`, `emulators` | ubuntu-24.04 | a release on `main` | Checks that the tag is `vX.Y.Z`, then [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets; never while a check fails |
+| `image-boot` | `plan`, `image` | `image.yml` | a release; a preview whose image entry no proof covers | [Boots the image in QEMU](image.md#the-boot-test) and checks its first boot: a release its `image` artifact, a preview its cached entry, then saving the proof |
+| `publish` | `plan`, `checks`, `repo`, `image`, `image-boot`, `emulators` | ubuntu-24.04 | a release on `main` | Checks that the tag is `vX.Y.Z`, then [publishes](#publishing) every file of `apt-repo`, `apt-pubkey` and `image` as release assets; never while a check fails |
 | `verify` | `plan`, `publish` | ubuntu-24.04-arm | a published release | [Verifies the published release](#verifying-a-release) at its download URL, its keyring the committed stable key |
-| `agent-warm`, `platform-warm`, `repo-warm`, `image-warm` | as their namesakes | their workflows | a release | The release's packages built again as previews (no secret), saved as `main`'s entries and proofs; where an entry of that build id exists, the rebuild must be byte-identical to it |
+| `agent-warm`, `platform-warm`, `repo-warm`, `image-warm`, `image-boot-warm` | as their namesakes | their workflows | a release | The release's packages built again as previews (no secret), saved as `main`'s entries and proofs, the warm image booted for its proof; where an entry of that build id exists, the rebuild must be byte-identical to it |
 | `latest` | | ubuntu-24.04-arm | the schedule | Verifies the latest published release at its URL: `verify-repo.sh`, `apt-check.sh` and `install-check.sh` against today's archives |
 | `ci` | every job above | ubuntu-24.04 | always | Holds every job to the plan (below) |
 
@@ -62,7 +63,8 @@ the producer's when it ran, the plan's when it was skipped.
 `ci` is the one status check a branch rule needs to require. It reads the plan: `plan`, `checks`
 and `repo` must succeed; a job the plan said to run (`agent`, `platform`, `image`; `emulators` when
 the plan has a module to build, a set to collect or an install test to run, since a called workflow
-whose every job is skipped reports skipped; `image-trust` on a preview; `publish` for a release; `verify` once published; the warm jobs for a
+whose every job is skipped reports skipped; `image-trust` on a preview; `image-boot` when no proof
+covers the image; `publish` for a release; `verify` once published; the warm jobs for a
 release; `latest` on the schedule) must succeed, since a skip there is a planning bug, not a pass;
 any other job may be skipped but must not fail or be cancelled. An optional emulator module's
 failure is absorbed inside `emulators.yml` ([modules known to fail](emulators.md#modules-known-to-fail)).
@@ -127,7 +129,8 @@ all jobs", which plans afresh.
 | platform install proof | `proof-v1-platform-install-<h(platform entry, packages/install-check.sh, TRIXIE, platform.yml, ci-plan.py)>` | the log tail | `platform` | `plan` |
 | emulator install proof | `proof-v1-emulators-install-<h(set entry, emulators/build, emulators/tools and modules.json without tests, TRIXIE, emulators.yml, ci-plan.py)>` | the log tail | `install-test` | `plan` |
 | repository proof | `proof-v1-repo-<h(agent, platform and set entries, release/*.sh, the example profile, Raspberry Pi's archive key, TRIXIE, the Debian version, repo.yml, ci-plan.py)>` | the log tail | `repo` | `plan` |
-| preview image | `image-preview-v1-<h(agent entry, tag, image/ and the schema without tests, the runner, the xz level, image.yml, ci-plan.py)>` | `.img.xz` at `xz -1`, `.sha256`, the smoke log | `image`, after its smoke check | `image-trust` |
+| preview image | `image-preview-v1-<h(agent entry, tag, image/ and the schema without tests, the runner, the xz level, image.yml, ci-plan.py)>` | `.img.xz` at `xz -1`, `.sha256`, the smoke log | `image`, after its smoke check | `image-trust`, `image-boot` |
+| image boot proof | `proof-v1-image-boot-<h(preview image entry, image/tests/boot without caches, the runner, image.yml, ci-plan.py)>` | the boot test's report and summary | `image-boot`, on a preview | `plan` ([the boot test](image.md#the-boot-test)) |
 | pip, npm | `actions/setup-python`'s and `actions/setup-node`'s own | the lint tools, semantic-release | those actions | `checks`, `plan`, `publish` |
 
 `h()` is the first 16 hex digits of the SHA-256 of a canonical JSON; a file counts by the SHA-256 of
@@ -234,6 +237,26 @@ Debian version has `~` and `+`. Because apt fetches exactly the `Filename` that 
 The `publish` job fails if GitHub names an uploaded asset differently, and if two artifacts hold the
 same file name.
 
+## Release assets
+
+Besides the apt repository, the keyring and the image, every release has two more assets, for
+anyone who pins a release by its files rather than through apt:
+
+- `profile.schema.json`: [the profile contract](profile.md), `schema/profile.schema.json` at the
+  release's commit. It is the file the release's `arcade-defaults` ships (`platform.yml` compares
+  them) and the agent bundles (`gather` refuses to run if the two differ).
+- `SHA256SUMS`: the SHA-256 of every other asset, in `sha256sum`'s format (`<hex>  <name>`, sorted by
+  name), so `sha256sum --check --ignore-missing SHA256SUMS` checks whichever assets were downloaded.
+  It is not signed; the apt repository's own files are covered by the signed `InRelease` as well.
+
+`release/release-assets.py gather --out release/assets --version X.Y.Z <artifact dir>...` makes the
+directory `publish` uploads: it copies every file of the `apt-repo`, `apt-pubkey` and `image`
+artifacts into it, failing on a name found twice, a name GitHub would change, or a missing image or
+`InRelease`, then adds `profile.schema.json` and writes `SHA256SUMS`.
+`release-assets.py verify --base <URL> --release-json <file>` is the `verify` job's check: the
+published `SHA256SUMS` lists exactly the release's other assets, every asset downloaded from the URL
+has its listed SHA-256, and the published schema is the checkout's.
+
 ## Signing
 
 `sign-repo.sh <repo> <pubkey-dir>` signs `Release` twice, as `InRelease` (clear-signed) and
@@ -325,7 +348,8 @@ checks, fetching every file from the URL exactly as apt builds it: `InRelease`'s
 `Packages` and `Packages.gz` against the signed `Release`, and for every `Packages` entry that its
 `Filename` is a bare asset name and the file at that URL has the listed size and SHA-256. The `repo`
 job runs it on the assembled directory and the `verify` job on
-`https://github.com/mcurcio/arcade/releases/download/<tag>/` after publishing; the scheduled
+`https://github.com/mcurcio/arcade/releases/download/<tag>/` after publishing, followed there by
+[every asset against `SHA256SUMS`](#release-assets); the scheduled
 `latest` job runs it, `apt-check.sh` and [the install check](#the-install-check) on the latest
 published release, with the committed stable key, so drift in Debian's or Raspberry Pi's archive
 that breaks what cabinets install shows within three or four days rather than at the next release.
@@ -366,7 +390,9 @@ python3 -I -m unittest discover -s release/tests -v   # needs dpkg-deb, apt-ftpa
 shellcheck release/*.sh
 ```
 
-The tests build dummy `.deb` files with `~` and `+` in their versions, assemble, sign (with an
+`test_release_assets.py` gathers dummy artifacts (the flat directory, the schema, `SHA256SUMS`
+that `sha256sum --check` accepts, and each refusal) and verifies a fake release URL (a changed, an
+unlisted and a missing asset, and another schema, each failing). The tests build dummy `.deb` files with `~` and `+` in their versions, assemble, sign (with an
 ephemeral key, with a given key, and refusing a release's wrong or empty key) and verify them, and check that a tampered package, a tampered
 index, a missing package and the wrong key each fail. They also hold the build id to its inputs
 (a shipped file it ignores fails), run `ci-plan.py`'s plan against a fake cache API (an unchanged

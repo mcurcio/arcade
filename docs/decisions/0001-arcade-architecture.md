@@ -66,6 +66,8 @@ official RetroPie image for the Pi 5.
 | A web UI on the cabinet or a management service | The owner dropped it (R9) | A service to secure and maintain for one user |
 | The cabinet pulling a profile from a public place | Would publish the owner's paths and choices (R1) | Leaking the home's layout into the open |
 | A hosted apt repository (a package host, GitHub Pages) | Another service and credential; GitHub Releases already hold versioned, immutable assets | Running and paying for a second place releases live |
+| Customizing the published Raspberry Pi OS Lite image (loop-mounted and changed in a chroot, or CustomPiOS) | L0 is already Raspberry Pi OS Lite, built by rpi-image-gen, Raspberry Pi's supported tool for custom images, from declarative layers at a pinned rpi-image-gen commit, against the live archives. A published image is a dated blob, patched imperatively after the fact, so the change to it is neither declared nor reviewable in the repository ([decision 0002](0002-ci-build-graph.md)) | An unreviewable patch step, and builds that change whenever the published image does |
+| Keeping Raspberry Pi's cloud-init distro class, with `userconf-pi` installed and the frontend user moved off uid 1000 | That class makes the first user by renaming the uid-1000 account ([first boot](../image.md#first-boot)); keeping it means a second package and a uid convention only to reach what Debian's class does with `useradd` | One more package and an ordering rule between the frontend user and the admin |
 
 ## Premises still to prove on hardware
 
@@ -75,6 +77,6 @@ official RetroPie image for the Pi 5.
 | The Pi 5 starts reliably when powered through the ControlBlock | Reports say it does not | The Pi is powered directly; the power switch's shutdown signal still goes through the board |
 | The RetroPie-Setup modules build on trixie arm64 for the Pi 5 and package cleanly | No official Pi 5 image; many extras no longer build | A fallback core per system, or a module patched in `emulators/` |
 | EmulationStation runs well on KMS/DRM on tty1 without X, started by a systemd unit | Not yet run on this OS release | A different start path for the frontend |
-| cloud-init NoCloud on the boot partition applies user, password, network and SSH key on first boot of the built image | The seed format is Raspberry Pi OS's; the built image has not booted | The image part changes its cloud-init configuration |
+| cloud-init NoCloud on the boot partition applies user, password, network and SSH key on first boot of the built image | The seed format is Raspberry Pi OS's; CI boots the built image's root in a VM under a Debian kernel and proves it there ([the boot test](../image.md#the-boot-test)), not yet on a Pi | The image part changes its cloud-init configuration |
 | The inhibitor lock holds the ControlBlock's power-switch shutdown until the agent finishes | The driver's shutdown path is not yet read on the Pi 5 | The driver's shutdown command is wrapped to wait |
 | Theme, shader and bezel assets can be redistributed | Shaders are GPL; themes and art vary | Assets without a clear licence are fetched on the cabinet at render time, not shipped |

@@ -6,7 +6,7 @@ Documentation=https://github.com/mcurcio/arcade/blob/main/docs/platform.md#the-f
 # The ROM shares are mounted (remote-fs.target) before EmulationStation lists the systems.
 After=systemd-user-sessions.service arcade-dpkg-repair.service remote-fs.target
 # tty1 is the frontend's: no login prompt there (the pattern kiosk compositors use). The agent's
-# first-boot message ends by itself on the first converge, before the agent starts the frontend.
+# first-boot message conflicts with this unit, so starting the frontend stops it.
 Conflicts=getty@tty1.service
 After=getty@tty1.service arcade-setup-message.service
 StartLimitIntervalSec=60

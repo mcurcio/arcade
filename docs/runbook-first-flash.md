@@ -57,8 +57,10 @@ when it offers OS customisation, choose **No** and set the card up by hand (step
 customisation one of two ways depending on the image, cloud-init files or a `firstrun.sh` script run
 from `cmdline.txt`; for a custom image it cannot tell which this image wants, and only the cloud-init
 files work here. Whether a given Imager version writes the right ones for this image has not been
-tried. If you did let it customise, check the boot partition afterwards: `cmdline.txt` must not
-mention `firstrun.sh`, and the `user-data` it wrote must look like the one below.
+tried, and its `rpi:` keys (interfaces, USB gadget mode) are ignored by this image's cloud-init
+([first boot](image.md#first-boot)). If you did let it customise, check the boot partition
+afterwards: `cmdline.txt` must not mention `firstrun.sh`, and the `user-data` it wrote must look
+like the one below.
 
 **dd** (Linux; on macOS use `/dev/rdiskN` after `diskutil unmountDisk`): find the card with `lsblk`,
 then
@@ -313,8 +315,10 @@ from the profile, and play the systems from NFS.
 Nothing below has run on hardware; each is a reason a check above may fail
 ([decision 0001](decisions/0001-arcade-architecture.md#premises-still-to-prove-on-hardware)):
 
-- **The image has never booted.** cloud-init NoCloud on the boot partition, `arcade-growfs`, and
-  Wi-Fi are proven only as files and schema checks ([what the smoke check proves](image.md#what-the-smoke-check-proves)).
+- **The image has never booted on a Raspberry Pi.** CI boots its root file system in a virtual
+  machine under a Debian kernel ([the boot test](image.md#the-boot-test)): cloud-init's seed,
+  wired DHCP, the SSH login, `arcade-growfs` and the agent's start are proven there, but not the
+  Pi's firmware, kernel, `config.txt` or Wi-Fi.
 - **The ControlBlock driver on the Pi 5** with the pinned kernel (`1:6.18.65-1+rpt1`,
   [the kernel pin](platform.md#the-kernel-pin)): reports say kernel 6.6 broke it; this build has not
   been tried with the board. Same for the gamepads' names and numbering, and the power switch on
@@ -345,7 +349,14 @@ RetroPie configuration, the frontend, ControlBlock, dpkg-repair units and both a
 enabled, `es_systems.cfg` listing the nine required systems, the RetroArch include first, the units
 passing `systemd-analyze verify`, and the installed agent validating and rendering the example
 profile ([the install check](release.md#the-install-check)); the image's partitions, boot files,
-users and keyring ([the smoke check](image.md#what-the-smoke-check-proves)); and the published
+users and keyring ([the smoke check](image.md#what-the-smoke-check-proves)); the image's first
+boot in a virtual machine with this runbook's defaults: its `user-data` (login with the key, the
+password hash, sudo, the hostname resolving), the shipped `network-config` giving wired DHCP through
+NetworkManager, cloud-init done without errors, no failed unit but the Pi-only `rpi-eeprom-update`
+and no service restarting but the agent, the root grown, and the agent reading and validating
+`profile.json` from the boot partition through the shipped `arcade.conf`, with its apt source well
+formed and its keyring present (apt failing only at name resolution, since the VM has no network;
+no package installed there) ([the boot test](image.md#the-boot-test)); and the published
 repository read back from its release URL as apt reads it ([verifying a release](release.md#verifying-a-release)).
 
 ## What to report back

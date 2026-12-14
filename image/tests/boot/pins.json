@@ -1,0 +1,14 @@
+{
+  "comment": "The boot test's guest kernel and initramfs shell (docs/image.md#the-boot-test): Debian trixie packages from snapshot.debian.org at a fixed time, each checked by SHA-256 before use. To bump: pick a newer snapshot, take the paths and SHA256 fields from that snapshot's dists/trixie/main/binary-arm64/Packages, and run the boot test.",
+  "snapshot": "20261210T000000Z",
+  "packages": {
+    "kernel": {
+      "path": "pool/main/l/linux/linux-image-6.12.117+deb13-arm64-16k-unsigned_6.12.117-1_arm64.deb",
+      "sha256": "3126c5f52761d25cf6e34bf89a79780f55a86f9e37613dd39ff21a8cf73926d6"
+    },
+    "busybox": {
+      "path": "pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb",
+      "sha256": "c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c"
+    }
+  }
+}

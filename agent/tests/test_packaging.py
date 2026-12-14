@@ -62,7 +62,11 @@ class Units(unittest.TestCase):
     def test_setup_message_stops_once_converged(self):
         msg = unit("arcade-setup-message.service")
         self.assertEqual(msg["Unit"]["ConditionPathExists"], "!/var/lib/arcade-agent/profile.json")
-        self.assertEqual(msg["Service"]["TTYPath"], "/dev/tty1")
+        # The script opens tty1 for every redraw: a getty starting there hangs up an earlier descriptor.
+        self.assertTrue(msg["Service"]["ExecStart"].endswith(" /dev/tty1"))
+        self.assertNotIn("TTYPath", msg["Service"])
+        # Starting the frontend stops the message: tty1 is EmulationStation's then.
+        self.assertEqual(msg["Unit"]["Conflicts"], "arcade-frontend.service")
         from arcade_agent.paths import Paths
         self.assertEqual(str(Paths().last_good), "/var/lib/arcade-agent/profile.json")
 

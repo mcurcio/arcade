@@ -31,6 +31,7 @@ DEBIAN = "0.1.0~pr12.34"
 SFDISK = {
     "partitiontable": {
         "label": "dos",
+        "id": "0xabcd1234",
         "partitions": [
             {"node": "x.img1", "start": 16384, "size": 1048576, "type": "c", "bootable": True},
             {"node": "x.img2", "start": 1064960, "size": 4194304, "type": "83"},
@@ -71,7 +72,7 @@ def make_boot(boot: Path) -> None:
 
 def make_root(root: Path) -> None:
     status = []
-    for package in ic.REQUIRED_PACKAGES:
+    for package in (*ic.REQUIRED_PACKAGES, "linux-image-6.18.65+rpt-rpi-2712"):
         status.append(f"Package: {package}\nStatus: install ok installed\nVersion: 1.0\n")
     status.append(f"Package: arcade-agent\nStatus: install ok installed\nVersion: {DEBIAN}\nDescription: x\n more\n")
     status.append("Package: removed-thing\nStatus: deinstall ok config-files\nVersion: 1\n")
@@ -81,6 +82,9 @@ def make_root(root: Path) -> None:
         "etc/cloud/cloud.cfg.d/99_raspberry-pi.cfg",
         "datasource_list: [ NoCloud, None ]\ndatasource:\n  NoCloud:\n    seedfrom: file:///boot/firmware\n",
     )
+    # The file the arcade-base layer installs, as it is.
+    write(root, ic.ARCADE_CLOUD_CFG, (REPO / "image/files/99_zz-arcade.cfg").read_text())
+    write(root, "usr/lib/modules/6.18.65+rpt-rpi-2712/modules.dep", "kernel/x.ko.xz:\n")
     wants = root / "etc/systemd/system/multi-user.target.wants"
     wants.mkdir(parents=True)
     for unit in ("cloud-init.target", "NetworkManager.service", "ssh.service", "arcade-growfs.service"):
@@ -284,6 +288,41 @@ class ImageCheckTest(unittest.TestCase):
         self.assertProblem("file:///boot/firmware")
         write(self.root, "etc/cloud/cloud-init.disabled")
         self.assertProblem("cloud-init is disabled")
+
+    def test_cmdline_finds_this_images_root(self) -> None:
+        write(self.boot, "cmdline.txt", "console=tty1 root=PARTUUID=deadbeef-02 rootwait\n")
+        self.assertProblem("expected exactly PARTUUID=abcd1234-02")
+        write(self.boot, "cmdline.txt", "console=tty1 root=PARTUUID=abcd1234-02\n")
+        self.assertProblem("no rootwait")
+        write(self.boot, "cmdline.txt", "root=PARTUUID=abcd1234-02 rootwait init=/bin/sh\n")
+        self.assertProblem("sets init=")
+        self.assertEqual(ic.disk_id({"partitiontable": {"id": "0x1a2b"}}), "00001a2b")
+
+    def test_kernel_modules_are_indexed(self) -> None:
+        write(self.root, "usr/lib/modules/6.18.65+rpt-rpi-2712/modules.dep", "")
+        self.assertProblem("modules.dep is missing or empty")
+        status = self.root / "var/lib/dpkg/status"
+        status.write_text(status.read_text().replace("linux-image-6.18.65+rpt-rpi-2712", "linux-headers-x"))
+        self.assertProblem("no linux-image-<version>-rpi-2712 kernel package")
+
+    def test_a_later_cloud_cfg_cannot_set_the_distro(self) -> None:
+        # cloud-init merges cloud.cfg.d in name order, a later file winning (docs/image.md#first-boot).
+        write(self.root, "etc/cloud/cloud.cfg.d/99_zzz-later.cfg", "system_info:\n  distro: raspberry-pi-os\n")
+        self.assertProblem("sets cloud-init's distro after 99_zz-arcade.cfg")
+        write(self.root, "etc/cloud/cloud.cfg.d/99_zzz-later.cfg", "system_info:\n  default_user:\n    name: pi\n")
+        self.assertEqual(self.problems(), [])
+        self.assertGreater("99_zz-arcade.cfg", "99_raspberry-pi.cfg")
+
+    def test_cloud_distro_reads_the_top_level_mapping(self) -> None:
+        self.assertEqual(ic.cloud_distro("# c\nsystem_info:\n  default_user: {}\n  distro: 'debian'  # x\n"), "debian")
+        self.assertEqual(ic.cloud_distro("other:\n  distro: debian\nsystem_info:\n  x: 1\n"), None)
+        self.assertEqual(ic.cloud_distro("system_info: {distro: rhel}\n"), "rhel")
+
+    def test_cloud_init_distro(self) -> None:
+        write(self.root, ic.ARCADE_CLOUD_CFG, "system_info:\n  distro: raspberry-pi-os\n")
+        self.assertProblem("does not set cloud-init's distro to debian")
+        (self.root / ic.ARCADE_CLOUD_CFG).unlink()
+        self.assertProblem("does not set cloud-init's distro to debian")
 
     def test_password_set(self) -> None:
         write(self.root, "etc/shadow", "root:*:1::::::\narcade:$6$salt$hash:1::::::\nfree::1::::::\n")

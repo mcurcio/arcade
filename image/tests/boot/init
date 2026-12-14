@@ -1,0 +1,42 @@
+#!/bin/sh
+# The boot test's initramfs init (docs/image.md#the-boot-test), run by busybox as PID 1 under the
+# pinned Debian kernel. The image's own initramfs is built for the Raspberry Pi kernel, which has no
+# driver for any disk QEMU's virt machine offers, so this one does only what that kernel cannot:
+# load the virtio disk driver, mount the image's root partition read-only, put the Debian kernel's
+# modules where the image's udev and modprobe look for them (in RAM: the disk stays as flashed), and
+# hand over to the image's own systemd. Everything after that is the image's.
+set -e
+/bin/busybox --install -s /bin
+mkdir -p /proc /sys /dev /root
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+
+fail() {
+	echo "boot-test init: $*" >/dev/console
+	# Powering off ends QEMU at once, so the driver fails now rather than at its deadline.
+	poweroff -f
+}
+
+kver=$(cat /kver)
+while read -r module; do
+	insmod "/initmods/$module" || fail "insmod $module failed"
+done </initmods/order
+
+# The disk appears when the virtio driver has probed it: wait for it, with a deadline.
+tries=0
+while [ ! -b /dev/vda2 ]; do
+	tries=$((tries + 1))
+	[ "$tries" -le 300 ] || fail "no /dev/vda2 after 30 s"
+	sleep 0.1
+done
+
+# Read-only, as a Raspberry Pi's own initramfs mounts it: the image's systemd checks and remounts it
+# read-write from its fstab.
+mount -t ext4 -o ro /dev/vda2 /root || fail "cannot mount /dev/vda2"
+[ -d /root/usr/lib/modules ] || fail "the image has no /usr/lib/modules"
+mount -t tmpfs -o mode=0755 boot-test-modules /root/usr/lib/modules
+cp -a "/lib/modules/$kver" /root/usr/lib/modules/
+
+umount /proc /sys /dev
+exec switch_root /root /sbin/init
