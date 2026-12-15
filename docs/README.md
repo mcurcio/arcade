@@ -26,3 +26,4 @@ To flash and test a cabinet from a release, step by step: [the first-flash runbo
 |---|---|
 | [0001](decisions/0001-arcade-architecture.md) | The arcade architecture: thin image, layered apt packages, a pulled profile |
 | [0002](decisions/0002-ci-build-graph.md) | The CI build graph: jobs that start when their inputs exist, checks gating publish, content-addressed versions and caches, proofs that skip what was already checked |
+| [0003](decisions/0003-trust-and-access.md) | Trust and access after the first flash (proposed): access fields only from an authenticated profile, profile-managed SSH keys that add to the seed's, the archive key in a package so it can rotate |
